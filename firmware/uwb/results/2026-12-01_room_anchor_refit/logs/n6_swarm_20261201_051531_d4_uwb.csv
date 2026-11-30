@@ -1,0 +1,4 @@
+wall,t,uwb_x,uwb_y,residual,status,used,height,fc_n,fc_e,fc_age,result,pred_x,pred_y,innov,b_x,b_y,delta_deg,frozen,armed,target_x,target_y
+05:15:39.504,7.773,0.000,0.000,0.000,2,5,0.105,0.002,0.000,0.016,skip,nan,nan,0.000,nan,nan,0.00,0,0,0.000,0.000
+05:15:39.744,8.014,0.000,0.000,0.000,2,5,0.105,0.002,0.000,0.235,skip,nan,nan,0.000,nan,nan,0.00,0,0,0.000,0.000
+05:15:39.983,8.254,0.000,0.000,0.000,2,5,0.105,0.002,0.000,0.475,skip,nan,nan,0.000,nan,nan,0.00,0,0,0.000,0.000

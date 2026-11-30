@@ -1,0 +1,6 @@
+# 2026-12-01 room, refit. User frame: origin O on floor, +x toward drone 1 spot (1.5,0), +y toward drone 3 spot (0,1.7).
+# Program frame: x forward = user +y, y right = user +x (drones face user +y). Anchor xy fitted from tape ranges at 1 m over O, D1, D2, D3 (residual <= 6 cm).
+name,x_m,y_m,z_m
+A1,4.540,3.390,2.48
+A2,3.258,-3.436,2.40
+A3,-6.710,1.038,2.50
