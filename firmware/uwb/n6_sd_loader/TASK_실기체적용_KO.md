@@ -1,15 +1,17 @@
-# 작업: SD 로더 + 기록 늘린 펌웨어(`tagf-v2-log`)를 시험하고 실기체에 적용
+# 작업: SD 로더 + 기록 늘린 펌웨어(`tagf-v3.7b-log`)를 시험하고 실기체에 적용
 
 - 브랜치: `feat/sd-loader` (커밋 `f9d8a78` 로더, `8ab30f3` 기록 늘림)
 - 설계: [DESIGN_KO.md](DESIGN_KO.md), 사용법: [README_KO.md](README_KO.md), 기록 줄 표: [../n6_flight_tag/README_KO.md](../n6_flight_tag/README_KO.md)
 - 상태 (2026-11-28): PC 시험 통과, 6대 빌드 끝. **보드 시험 전.**
 
-> **주의 (2026-11-30):** 이 폴더의 `build/` 이미지는 `tagf-v2-lfs` 위에 만든 `tagf-v2-log`다. 11-29 밤부터 기체에는 `tagf-v3.7b`가 있다(`VERSIONS.md`). **이 이미지를 쓰면 보드 점 이동, UWB 위치, TT-D-ERG가 없어지고 `n6_swarm.py`를 쓸 수 없다.** 소스는 `tagf-v3.7b-log`로 옮겼지만 다시 빌드하지 않았다. 새로 빌드하기 전에는 기체에 쓰지 않는다.
+> **상태 (2026-11-30):** `build/` 이미지는 `tagf-v3.7b-log`(인계본 `tagf-v3.7b` + 기록 늘림)다. **어느 보드에서도 시험하지 않았다.** 보드에 쓰는 것은 담당자 승인 뒤에만 한다. 되돌릴 판은 `n6_flight_tag/images/`의 `tagf-v3.7b`다.
 
-새로 빌드할 때 할 일: `FSBL_main_v3.c`(명령어·데이터 캐시, MPU)를 `main.c`로 넣고 `--app-link`로 빌드한다. 로더와 기본 펌웨어의 크기(11-30 어림: 약 215 KB, 자리 255 KB)를 확인하고, 캐시를 켠 펌웨어가 로더에서 넘어가는지 RAM 시험부터 다시 한다. 아래의 `tagf-v2-log`는 `tagf-v3.7b-log`로 읽는다.
+캐시를 켠 펌웨어가 로더에서 넘어가는지는 빌드로 확인할 수 없다. 2~5단계(RAM 시험)를 처음부터 한다.
 
 ## 0. 지킬 것
 
+- 플래시 쓰기와 비행은 인계 담당자 승인 뒤에만 한다 (`docs/handoff_20261130/README_먼저읽기.md` 0장).
+- 배터리를 꽂기 전에 드론이 지도 앞(+x)을 보게 놓는다 (같은 문서 6장).
 - 프롭은 1~6단계 동안 뺀다. 7단계(호버)에서만 단다.
 - 시동, 이륙, 모터 명령은 7단계의 `n6_fly.py` 말고는 보내지 않는다.
 - 플래시 쓰기 전에 반드시 지금 플래시를 백업한다(1단계). 백업 `.bin`은 커밋하지 않는다.
@@ -52,7 +54,7 @@ python firmware\uwb\n6_flight_tag\tools\load_tag.py firmware\uwb\n6_sd_loader\bu
 VCP(`<COM>`, 921600)를 30초 받는다. 통과 기준:
 
 - [ ] `TF_READY`
-- [ ] `TF_INFO,fw=tagf-v2-log,id=<N>,...,flight=1,...,boot=direct,boot_reason=0`
+- [ ] `TF_INFO,fw=tagf-v3.7b-log,id=<N>,...,flight=1,...,boot=direct,boot_reason=0`
 - [ ] `TF_SD,ready=1,card=1,...,file=ok`
 - [ ] `E,...,flight_uart,1`, `E,...,fc_seen,...`
 - [ ] `U` 줄에서 FC 수신 바이트가 늘고 오류 0
@@ -68,7 +70,7 @@ VCP(`<COM>`, 921600)를 30초 받는다. 통과 기준:
 
 - [ ] SD 카드에 `N6APP.BIN`이 없다 (있으면 PC에서 지운다)
 - [ ] `python firmware\uwb\n6_flight_tag\tools\load_tag.py firmware\uwb\n6_sd_loader\build\loader_id<N>.elf --sn <SN>`
-- [ ] `LDR,ver=1,id=<N>,src=builtin,reason=no_file,fw=tagf-v2-log,...,builtin=ok` 줄
+- [ ] `LDR,ver=1,id=<N>,src=builtin,reason=no_file,fw=v3.7b-log,...,builtin=ok` 줄
 - [ ] 이어서 2단계와 같은 `TF_READY`, `TF_INFO`(`boot=builtin,boot_reason=3`), `TF_SD,ready=1`
 - [ ] `LDR` 줄의 `ms=` 값 기록: ______ ms (목표 1000 ms 미만)
 
@@ -76,7 +78,7 @@ VCP(`<COM>`, 921600)를 30초 받는다. 통과 기준:
 
 - [ ] PC에서: `python firmware\uwb\n6_sd_loader\tools\sd_app.py firmware\uwb\n6_sd_loader\build\app_id<N>.bin --tag-id <N> --drive E:\` 후 '안전하게 제거', 카드를 보드에 꽂는다
 - [ ] 로더 RAM 실행 (3단계 명령)
-- [ ] `LDR,...,src=sd,fw=tagf-v2-log,len=...,crc=0x...,ms=...` 줄. `crc`가 `sd_app.py` 출력과 같다
+- [ ] `LDR,...,src=sd,fw=v3.7b-log,len=...,crc=0x...,ms=...` 줄. `crc`가 `sd_app.py` 출력과 같다
 - [ ] `TF_INFO,...,boot=sd,boot_reason=0`, `TF_SD,ready=1`, FC 수신
 - [ ] `ms=` 값 기록: ______ ms (목표 1000 ms 미만)
 
@@ -110,6 +112,7 @@ VCP(`<COM>`, 921600)를 30초 받는다. 통과 기준:
 - [ ] 배터리를 뺐다 꽂음 → `src=sd`
 - [ ] SD 카드를 빼고 켬 → `src=builtin,reason=no_card` 또는 `no_fat`, 그래도 `--no-arm` 양방향 정상
 - [ ] 카드를 다시 꽂는다
+- [ ] `python gcs\tools\n6_swarm.py --drones <기체 번호> --anchors <앵커 CSV> --no-arm`: 태그 명령 판 4, 앵커 셋 거리, `GUID_TIMEOUT 0.5` 가 읽힌다
 
 VCP를 볼 수 없는 비행 구성이면, 위 확인은 8단계에서 SD 기록의 `TF_INFO` 줄(`boot=`, `boot_reason=`)로 대신한다.
 
@@ -119,16 +122,17 @@ VCP를 볼 수 없는 비행 구성이면, 위 확인은 8단계에서 SD 기록
 - [ ] 프롭 달고 주변 확인 후: `python gcs\tools\n6_fly.py --name N6-DRONE-<기체 번호> --alt 1.3 --hover 10`
 - [ ] 이륙, 1.3 m 호버, 착륙, 시동 꺼짐이 정상
 - [ ] 배터리 분리 후 SD 카드를 PC에: `python firmware\uwb\n6_flight_tag\tools\sd_extract.py --file E:\UWBLOG.BIN --out results\<날짜>_drone<기체 번호>`
-- [ ] 꺼낸 기록에 `TF_INFO,fw=tagf-v2-log,...,boot=sd` 와 아래 줄이 있다
+- [ ] 꺼낸 기록에 `TF_INFO,fw=tagf-v3.7b-log,...,boot=sd` 와 아래 줄이 있다
 
 | 줄 | 기대 빈도 (호버 중) | 실제 |
 | --- | --- | --- |
 | `R` | 앵커마다 50 Hz 근처 | |
-| `C` (22칸) | 50 Hz 근처 (노트북이 덮어쓰면 10초 안에 회복) | |
+| `C` (22칸) | 50 Hz 근처 (노트북이 덮어쓰면 약 1초 안에 회복) | |
 | `A` | 20 Hz | |
 | `O` | 20 Hz (광류 센서) | |
 | `B` | 2 Hz | |
 | `H`, `M` | `n6_fly.py`가 보낸 만큼 (이륙·LAND 명령 등) | |
+| `G`, `Q`, `N`, `T` | `tagf-v3.7b`의 제어, UWB 위치, 이웃, 관 줄 | |
 
 - [ ] `python firmware\uwb\n6_flight_tag\tools\frame_measure.py --tag-logs results\<...>\tag<N>_run*.raw.log`로 읽혀서 깨진 줄 수가 0 또는 거의 0
 - [ ] `D` 줄의 SD 버린 글자 수(`dropped`)가 0
@@ -136,8 +140,8 @@ VCP를 볼 수 없는 비행 구성이면, 위 확인은 8단계에서 SD 기록
 ## 9. 되돌리기 (실패했을 때)
 
 - 로더 쓰기 전 실패(2~5단계): 플래시를 건드리지 않았으므로 할 것 없음. 점퍼만 비행 구성으로 되돌린다.
-- 로더 쓴 뒤 문제: SD 카드를 빼면 기본 펌웨어(`tagf-v2-log`)로 난다. 그래도 문제면 1단계 백업을 같은 쓰기 명령으로 `0x70000000`에 쓰고 다시 읽어 대조한다.
-- 이전 판을 바로 쓰려면: `firmware\uwb\n6_flight_tag\build\n6_flight_tagf_v2lfs_id<N>-trusted.bin` (로더 없는 `tagf-v2-lfs`).
+- 로더 쓴 뒤 문제: SD 카드를 빼면 기본 펌웨어(`tagf-v3.7b-log`)로 난다. 그래도 문제면 1단계 백업을 같은 쓰기 명령으로 `0x70000000`에 쓰고 다시 읽어 대조한다.
+- 이전 판을 바로 쓰려면: `firmware\uwb\n6_flight_tag\images\drone<k>_ID<k-1>\`의 `tagf-v3.7b` (로더 없음, `tools\flash_tag.py`).
 
 ## 10. 기록 남기기 (기체마다)
 

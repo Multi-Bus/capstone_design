@@ -15,19 +15,19 @@ NUCLEO-N657 브리지 펌웨어를 바꿀 때마다 점퍼를 바꾸고 ST-LINK�
 ```
 
 - 점퍼는 비행용 그대로 둔다. 점퍼를 바꾸는 것은 로더를 처음 쓸 때와 로더 자체를 고칠 때뿐이다.
-- 기본 펌웨어는 지금 기체에 올라간 것(`tagf-v2-lfs`, 기체별 id)에 기록을 늘린 `tagf-v2-log`다(`n6_flight_tag/README_KO.md`). 중계와 비행 동작은 같다. SD 카드가 없거나 파일이 나빠도 이것으로 난다.
+- 기본 펌웨어는 11-29 밤에 기체에 있던 `tagf-v3.7b`(기체별 id)에 기록을 늘린 `tagf-v3.7b-log`다(`n6_flight_tag/README_KO.md`). 로더에서 이름은 `v3.7b-log`(12글자 제한)다. 거리 센서 요청이 20 Hz 로 바뀐 것 밖의 비행 제어 코드는 같다. SD 카드가 없거나 파일이 나빠도 이것으로 난다.
 - 펌웨어를 바꾸는 방법: 배터리를 빼고, SD 카드를 PC에서 바꾸고, 다시 꽂고 배터리를 연결한다.
 
 ## 2. 메모리 배치
 
 | 영역 | 주소 | 크기 | 쓰는 것 |
 | --- | --- | --- | --- |
-| 외부 플래시 | `0x70000000` | 서명 헤더 + 로더 + 기본 펌웨어 (약 200 KB 예상) | 부트롬이 읽음 |
+| 외부 플래시 | `0x70000000` | 서명 헤더 + 로더 + 기본 펌웨어 (약 216 KB, 11-30 빌드) | 부트롬이 읽음 |
 | AXISRAM2 FSBL 자리 | `0x34180400` | 255 KB (`STM32N657X0HXQ_AXISRAM2_fsbl.ld` ROM) | 로더 코드 + 기본 펌웨어 묶음 |
 | AXISRAM2 RAM | `0x341C0000` | 256 KB | 로더의 변수와 스택. 펌웨어로 넘어간 뒤에는 펌웨어의 변수와 스택(지금과 같은 자리) |
 | AXISRAM1 | `0x34000400` | 최대 512 KB로 제한 | 펌웨어 코드 (SD 또는 기본) |
 
-- 지금 펌웨어는 코드 약 111 KB, 변수 약 88 KB(`.data` + `.bss` + 힙·스택)이다.
+- `tagf-v3.7b-log`는 코드 약 162 KB, 변수 약 135 KB(`.data` + `.bss` + 힙·스택)이다 (11-30 빌드).
 - 펌웨어는 코드 시작 주소만 `0x34180400`에서 `0x34000400`으로 바꿔 다시 링크한다. RAM 자리는 그대로 둔다.
   펌웨어의 벡터 표 주소는 링커 기호(`INTVECT_START`)로 정해지므로 소스는 바꾸지 않는다.
 - 로더는 복사 전에 `RCC_MEMENR.AXISRAM1EN`을 켠다. 켜야 하는지(리셋 값)는 RAM 시험에서 확인한다.
@@ -95,14 +95,14 @@ FAT32 카드 맨 위 폴더에 둔다. 기록 파일 `UWBLOG.BIN`과 같은 카�
 로더는 ST-LINK 가상 COM(921600)에 한 줄을 남긴다. 그다음 줄부터는 펌웨어의 줄(`TF_READY` 등)이다.
 
 ```
-LDR,ver=1,id=3,src=sd,fw=tagf-v2-log,len=113376,crc=0x1234abcd,ms=640
+LDR,ver=1,id=3,src=sd,fw=v3.7b-log,len=162464,crc=0x1234abcd,ms=640
 LDR,ver=1,id=3,src=builtin,reason=no_file,len=113376,ms=600
 ```
 
 `reason`: `no_card`, `no_fat`, `no_file`, `fragmented`, `read_error`, `bad_magic`, `bad_version`, `wrong_id`, `bad_length`, `bad_crc`, `bad_vectors`, `after_reset`.
 
 로더는 넘기기 전에 `TAMP->BKP1R`에 `'L' << 24 | 출처 << 8 | 이유 번호`를 남긴다(출처 1 = SD, 2 = 기본).
-펌웨어(`tagf-v2-log`)는 켤 때 이 값을 읽고 지운 뒤 SD 기록의 `TF_INFO` 줄 끝에 `boot=sd|builtin|direct,boot_reason=<번호>`로 남긴다.
+펌웨어(`tagf-v3.7b-log`)는 켤 때 이 값을 읽고 지운 뒤 SD 기록의 `TF_INFO` 줄 끝에 `boot=sd|builtin|direct,boot_reason=<번호>`로 남긴다.
 `direct`는 로더 없이 켜진 경우(RAM 시험 등). 이유 번호는 위 `reason` 목록의 순서다: 0 없음, 1 `no_card`, 2 `no_fat`, 3 `no_file`,
 4 `fragmented`, 5 `read_error`, 6 `bad_magic`, 7 `bad_version`, 8 `wrong_id`, 9 `bad_length`, 10 `bad_crc`, 11 `bad_vectors`, 12 `after_reset`.
 

@@ -3,19 +3,20 @@
 외부 플래시에 로더를 한 번 쓰면, 그다음부터는 SD 카드의 `N6APP.BIN`만 바꿔서 브리지 펌웨어를 바꾼다. 점퍼와 ST-LINK가 필요 없다.
 설계와 이유는 [DESIGN_KO.md](DESIGN_KO.md).
 
-> **주의 (2026-11-30):** 이 폴더의 `build/` 이미지는 `tagf-v2-lfs` 위에 만든 `tagf-v2-log`다. 11-29 밤부터 기체에는 `tagf-v3.7b`가 있다(`VERSIONS.md`). **이 이미지를 쓰면 보드 점 이동, UWB 위치, TT-D-ERG가 없어지고 `n6_swarm.py`를 쓸 수 없다.** 소스는 `tagf-v3.7b-log`로 옮겼지만 다시 빌드하지 않았다. 새로 빌드하기 전에는 기체에 쓰지 않는다.
+> **상태 (2026-11-30):** `build/` 이미지는 `tagf-v3.7b-log`(인계본 `tagf-v3.7b` + 기록 늘림)다. **어느 보드에서도 시험하지 않았다.** 보드에 쓰는 것은 담당자 승인 뒤에만 한다. 되돌릴 판은 `n6_flight_tag/images/`의 `tagf-v3.7b`다.
 
-## 상태 (2026-11-27)
+## 상태 (2026-11-30)
 
-- PC 시험: `python -m pytest firmware/uwb/n6_sd_loader/tools/test_sd_app.py` 18개 통과 (헤더 형식, CRC, 거부 이유 각각, `--app-link` 패치).
-- 빌드: 6개 기체(id0~id5) 모두 펌웨어(`--app-link`)와 로더 오류 0, 경고 0. 로더 이미지 약 168 KB(FSBL 자리 255 KB 안).
+- PC 시험: `python -m pytest firmware/uwb/n6_sd_loader/tools/test_sd_app.py` 21개 통과 (헤더 형식, CRC, 거부 이유 각각, `--app-link` 패치, 빌드 준비 때 소스가 모두 복사되는지).
+- 빌드 (STM32CubeIDE 2.3.0): 6개 기체(id0~id5) 모두 펌웨어(`--app-link`)와 로더 오류 0, 경고 0. 펌웨어 약 162 KB, 로더 이미지 약 215 KB(펌웨어 포함, FSBL 자리 255 KB 안에 약 45 KB 남음).
+- 확인: 로더마다 같은 id 의 펌웨어가 바이트 그대로 들어 있다. 서명 이미지의 내용은 0x400 부터다. 이미지에 빌드한 PC 의 사용자 이름은 없다.
 - **보드에서는 아직 시험하지 않았다.** DESIGN_KO.md 8장의 2~6단계를 한 기체에서 끝낸 뒤 플래시에 쓴다.
 
 ## 파일
 
 | 파일 | 무엇 |
 | --- | --- |
-| `build/loader_id<N>-trusted.bin` | 외부 플래시용 로더 (기본 펌웨어 `tagf-v2-log` id N 포함). 지금 브리지와 같은 명령으로 `0x70000000`에 쓴다 |
+| `build/loader_id<N>-trusted.bin` | 외부 플래시용 로더 (기본 펌웨어 `tagf-v3.7b-log` id N 포함). 지금 브리지와 같은 명령으로 `0x70000000`에 쓴다 |
 | `build/app_id<N>.bin` | SD용 펌웨어 원본 (`--app-link`). `tools/sd_app.py`로 헤더를 붙여 카드에 쓴다 |
 | `build/SHA256.txt` | 위 파일들의 SHA-256 |
 | `loader/` | 로더 소스와 설치 스크립트 |
@@ -50,4 +51,5 @@ python firmware\uwb\n6_sd_loader\tools\sd_app.py firmware\uwb\n6_sd_loader\build
 3. 로더: `python firmware/uwb/n6_sd_loader/loader/prepare_loader.py --fsbl-copy <폴더2>/stm32_projects/FSBL --tag-id N --builtin app_idN.bin --st-package <pkg>`,
    빌드, objcopy, `STM32_SigningTool_CLI -bin loader_idN.bin -nk -of 0x80000000 -t fsbl -hv 2.3 -align -o loader_idN-trusted.bin -s`.
 
+`prepare_tag.py`가 `upos`, `ufuse`, `ttderg`를 복사하고 `main.c`를 `FSBL_main_v3.c`로 바꾼다.
 빌드는 `headless-build.bat -data <작업공간> -import <폴더>/stm32_projects/FSBL -build stm32_projects_FSBL/Debug`(CubeIDE 2.3.0). `<pkg>`는 `n6_flight_tag/README_KO.md`의 HAL SD 드라이버 8개가 있는 폴더.
