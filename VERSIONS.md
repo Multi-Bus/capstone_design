@@ -3,6 +3,22 @@
 기체에 코드를 올리거나 바꾸면 이 문서를 같이 고친다. 해시는 SHA-256이다.
 "미확인"은 아직 기체에서 직접 확인하지 않았다는 뜻이다.
 
+## 2026-11-30 SD 로더와 `tagf-v3.7b-log` (6대)
+
+6대의 NUCLEO 외부 플래시 `0x70000000`에 SD 로더(`firmware/uwb/n6_sd_loader/build/`)를 쓰고 다시 읽어 대조했다. SD 카드에는 기체별 `N6APP.BIN`을 넣었다. **NUCLEO 는 이 절이 가장 새 기록이다.** XIAO 와 FC 파라미터는 바꾸지 않았다. 시험 결과는 `firmware/uwb/n6_sd_loader/TASK_실기체적용_KO.md` 10장.
+
+| 기체 | 외부 플래시 (SHA-256) | 보드 ST-LINK SN | SD 카드 | 확인 |
+| --- | --- | --- | --- | --- |
+| 1호기 | `loader_id0-trusted.bin` `38e7c3086289f2d028bfd5d4bfc075546a0911d68712f4195d2355e9890260ae` | `002300413335511135383531` | `v3.7b-log` id0, CRC `0x979c2652` | SD 부팅, BLE 양방향 통과. 1.3 m 호버(시험자 확인, SD 기록 미확인) (`ms` 936) |
+| 2호기 | `loader_id1-trusted.bin` `007204f60dc7a00351f683f9ee8a2e7eefed99d7694f9ae12cc3a0ef0857d28e` | `002A00483335511035383531` | `v3.7b-log` id1, CRC `0x87476e87` | **첫 비행 점퍼 부팅에서 `TF_INIT_FAILED` 1회.** 다음 확인에서 UWB 수신, 반복 확인 안 함. 호버 기록 없음 (`ms` 934) |
+| 3호기 | `loader_id2-trusted.bin` `1e961804a5abceb9c3fb2456f2df1a07957e884ebbbe425c501910a130ac01e8` | `002300233335511035383531` | `v3.7b-log` id2, CRC `0x1c1adf99` | TASK 1~8단계. 1.3 m 호버와 SD 기록 확인 (`ms` 898~916) |
+| 4호기 | `loader_id3-trusted.bin` `d3e9623fc45739fe16b0f4b37cf2e263812f19a6581f84a2523477ab70cf93e6` | `0036004D3335510735383531` | `v3.7b-log` id3, CRC `0xed4efcfe` | SD 부팅, BLE 양방향 통과(11-29 의 노트북→FC 불통은 재현 안 됨). 호버 기록 없음 (`ms` 922~936) |
+| 5호기 | `loader_id4-trusted.bin` `c7893208332f4a9ee46aba6beff9efcc78abcb8a3d2038020af46240f704f66f` | `001900333335511135383531` | `v3.7b-log` id4, CRC `0x30fb0e52` | SD 부팅, BLE 양방향 통과. 호버 기록 없음 (`ms` 913~941) |
+| 6호기 | `loader_id5-trusted.bin` `1493ead7d800035bfc883581e242164fba22ea2a4eb50f8c66c8c73dae8f37e1` | `004700233335511035383531` | `v3.7b-log` id5, CRC `0xdc74bb43` | SD 부팅, BLE 양방향 통과. 호버 기록 없음 (`ms` 954) |
+
+- 모든 기체에서 앵커 A2 거리가 들어오지 않았다(3호기의 한 번만 수신). `n6_swarm.py`의 UWB 위치가 나오지 않으므로 편대 비행 전에 고친다.
+- 되돌리기: 쓰기 전 플래시 1 MB 를 기체별로 백업했다(`firmware/nucleo/backup_*_20261130.bin`, 커밋하지 않음). 백업 앞부분은 6대 모두 `n6_flight_tag/images/`의 `tagf-v3.7b`와 바이트까지 같았다. SD 카드를 빼면 로더 안의 `tagf-v3.7b-log`로 켜지며 `tagf-v3.7b`로 돌아가지는 않는다.
+
 ## 2026-11-29 밤 인계 상태 (인계 기록, 이 저장소에서 기체를 다시 확인하지 않음)
 
 `N6_UWB_handoff_20261130.zip`의 문서 기준이다. 아래 "한눈에 보기"와 부품별 상세는 그 전 기록이라 NUCLEO, 앵커, FC 파라미터는 이 절이 더 새 것이다. 자세한 내용은 `docs/handoff_20261130/README_먼저읽기.md`.
@@ -23,12 +39,12 @@
 
 | 기체 | NUCLEO 브리지 | FC 펌웨어 / 파라미터 | XIAO BLE 릴레이 |
 | --- | --- | --- | --- |
-| 1호기 | n6_flight_tag (`tagf-v2-lfs` id0: BLE 중계 + UWB 태그 + SD 기록 + 링크 끊김 강제 DISARM) | 4.7.3, base + `drone1.param` | v3 |
-| 2호기 | n6_bridge + 링크 끊김 강제 DISARM (linkfs `b5674a42`) | 4.7.3, base + `drone2.param` | v3 (2026-11-27 여분 XIAO로 교체) |
-| 3호기 | 미확인 | 미확인 | v3 |
-| 4호기 | n6_flight_tag (`tagf-v2-lfs` id3: BLE 중계 + UWB 태그 + SD 기록 + 링크 끊김 강제 DISARM) | 4.7.3, base + `drone4.param` (높이 소스 거리센서) | v3 |
-| 5호기 | 미확인 | 미확인 | v3 |
-| 6호기 | n6_flight_tag (`tagf-v2-lfs` id5: BLE 중계 + UWB 태그 + SD 기록 + 링크 끊김 강제 DISARM) | 4.7.3, base + 고도 펜스 (`drone6_asis_20261120.param` 있음) | v3 |
+| 1호기 | SD 로더 + `tagf-v3.7b-log` id0 (2026-11-30, 위 절) | 4.7.3, base + `drone1.param` | v3 |
+| 2호기 | SD 로더 + `tagf-v3.7b-log` id1 (2026-11-30, 위 절) | 4.7.3, base + `drone2.param` | v3 (2026-11-27 여분 XIAO로 교체) |
+| 3호기 | SD 로더 + `tagf-v3.7b-log` id2 (2026-11-30, 위 절) | 미확인 | v3 |
+| 4호기 | SD 로더 + `tagf-v3.7b-log` id3 (2026-11-30, 위 절) | 4.7.3, base + `drone4.param` (높이 소스 거리센서) | v3 |
+| 5호기 | SD 로더 + `tagf-v3.7b-log` id4 (2026-11-30, 위 절) | 미확인 | v3 |
+| 6호기 | SD 로더 + `tagf-v3.7b-log` id5 (2026-11-30, 위 절) | 4.7.3, base + 고도 펜스 (`drone6_asis_20261120.param` 있음) | v3 |
 
 ## 부품별 상세
 

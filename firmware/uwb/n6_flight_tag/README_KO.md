@@ -7,7 +7,7 @@ NUCLEO-N657X0-Q(+ DWM3000EVB)에 올리는 비행용 펌웨어다. `n6_bridge`�
 - `tag/`, `FSBL_main_v3.c`, `build/`, `images/`, `tools/flash_tag.py`는 `N6_UWB_handoff_20261130.zip`의 `tagf-v3.7b`다. 바뀐 것은 `docs/handoff_20261130/변경내역.md` 2장.
 - 보드 UWB 위치, 점 이동 제어, 기체끼리 위치·관 방송, TT-D-ERG가 들어 있다. 링크 끊김 규칙은 `tag/fcl.c` 안에 있고 LAND 명령을 먼저 보낸다. 그래서 `tag/link_failsafe.h`는 없앴다.
 - 빌드는 `build/BUILD_KO.txt`, 올리기는 `python tools/flash_tag.py images/drone<k>_ID<k-1> --sn <번호>` (담당자 승인 뒤).
-- 이 저장소에서는 PC 시험과 빌드만 했고 보드에서 시험하지 않았다. 3호기(id2)는 CubeIDE 2.3.0 으로 다시 빌드한 것이 `images/`의 서명 이미지 내용(0x400 부터)과 바이트까지 같았다. 다른 id 는 대 보지 않았다.
+- `images/`의 `tagf-v3.7b`는 이 저장소에서 보드에 올려 시험하지 않았다(기록을 늘린 판은 아래). 3호기(id2)는 CubeIDE 2.3.0 으로 다시 빌드한 것이 `images/`의 서명 이미지 내용(0x400 부터)과 바이트까지 같았다. 다른 id 는 대 보지 않았다.
 - 아래 절들은 이전 판 `tagf-v2-lfs`의 기록이다. `build/n6_flight_tagf_v2lfs_*`도 그 판이다.
 
 ## 출처와 바꾼 것
@@ -20,7 +20,7 @@ NUCLEO-N657X0-Q(+ DWM3000EVB)에 올리는 비행용 펌웨어다. `n6_bridge`�
 ## 기록 늘림 (`tagf-v3.7b-log`, `feat/sd-loader`)
 
 필터·군집 제어 분석에 쓰려고 SD 기록(`UWBLOG.BIN`)에 줄을 더했다. 노트북으로 가는 BLE 양은 그대로다(보드가 줄여서 넘김).
-11-28에 `tagf-v2-lfs` 위에 만든 것(`tagf-v2-log`)을 11-30에 `tagf-v3.7b` 위로 옮겼다. 옮긴 판의 SD 로더용(`--app-link`) 빌드는 `firmware/uwb/n6_sd_loader/build/`에 있고 보드에서 시험하지 않았다. `images/`의 `tagf-v3.7b`와 `build/`의 `tagf-v2-lfs`에는 이 줄이 없다.
+11-28에 `tagf-v2-lfs` 위에 만든 것(`tagf-v2-log`)을 11-30에 `tagf-v3.7b` 위로 옮겼다. 옮긴 판의 SD 로더용(`--app-link`) 빌드는 `firmware/uwb/n6_sd_loader/build/`에 있고 2026-11-30 6대에 올렸다(`VERSIONS.md`). `images/`의 `tagf-v3.7b`와 `build/`의 `tagf-v2-lfs`에는 이 줄이 없다.
 
 `tagf-v3.7b`에 맞춰 바꾼 것:
 
