@@ -3,6 +3,8 @@
 외부 플래시에 로더를 한 번 쓰면, 그다음부터는 SD 카드의 `N6APP.BIN`만 바꿔서 브리지 펌웨어를 바꾼다. 점퍼와 ST-LINK가 필요 없다.
 설계와 이유는 [DESIGN_KO.md](DESIGN_KO.md).
 
+> **주의 (2026-11-30):** 이 폴더의 `build/` 이미지는 `tagf-v2-lfs` 위에 만든 `tagf-v2-log`다. 11-29 밤부터 기체에는 `tagf-v3.7b`가 있다(`VERSIONS.md`). **이 이미지를 쓰면 보드 점 이동, UWB 위치, TT-D-ERG가 없어지고 `n6_swarm.py`를 쓸 수 없다.** 소스는 `tagf-v3.7b-log`로 옮겼지만 다시 빌드하지 않았다. 새로 빌드하기 전에는 기체에 쓰지 않는다.
+
 ## 상태 (2026-11-27)
 
 - PC 시험: `python -m pytest firmware/uwb/n6_sd_loader/tools/test_sd_app.py` 18개 통과 (헤더 형식, CRC, 거부 이유 각각, `--app-link` 패치).

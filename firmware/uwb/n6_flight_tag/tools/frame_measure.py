@@ -220,7 +220,7 @@ class TagLog:
     controls: list = field(default_factory=list)    # ControlRec
     leds: list = field(default_factory=list)        # (열쇠, 켬, PC 시각)
     fc: list = field(default_factory=list)          # (열쇠, [C 줄의 칸들], PC 시각)
-    extra: dict = field(default_factory=dict)       # A(거리센서) O(광류) B(배터리) G(노트북 목표) M(노트북 명령) -> [(열쇠, [칸들], PC 시각)]
+    extra: dict = field(default_factory=dict)       # A(거리센서) O(광류) B(배터리) H(노트북 목표) M(노트북 명령) -> [(열쇠, [칸들], PC 시각)]
     events: list = field(default_factory=list)      # (열쇠, 이름, a, b, PC 시각)
     stats: list = field(default_factory=list)
     sd: list = field(default_factory=list)          # D 줄: [프레임, 상태, 다음 섹터, 쓴 섹터, 버린 글자, 오류, ...]
@@ -255,8 +255,8 @@ class TagLog:
         return key in self._present_set
 
 
-# 줄 머리 -> 칸 수 (tagf-v2-log). 칸 뜻은 n6_flight_tag/README_KO.md 의 기록 표
-EXTRA_FIELDS = {"A": 8, "O": 11, "B": 7, "G": 14, "M": 11}
+# 줄 머리 -> 칸 수 (tagf-v3.7b-log). 칸 뜻은 n6_flight_tag/README_KO.md 의 기록 표
+EXTRA_FIELDS = {"A": 8, "O": 11, "B": 7, "H": 14, "M": 11}
 
 
 def _int_or_none(text):
@@ -304,7 +304,7 @@ def _parse_tag_line(text, host, log):
         values = [_int_or_none(x) for x in c[2:]]
         return "C", int(c[1]), (values, host)
     if head in EXTRA_FIELDS and len(c) == EXTRA_FIELDS[head]:
-        return "X", int(c[1]), (head, [int(x, 16) if head == "G" and i == 3 else int(x) for i, x in enumerate(c[2:])],
+        return "X", int(c[1]), (head, [int(x, 16) if head == "H" and i == 3 else int(x) for i, x in enumerate(c[2:])],
                                 host)
     if head == "E" and len(c) >= 3 and c[2]:
         rest = c[3:] + ["", ""]

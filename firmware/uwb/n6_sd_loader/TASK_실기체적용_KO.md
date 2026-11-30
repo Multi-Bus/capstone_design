@@ -4,6 +4,10 @@
 - 설계: [DESIGN_KO.md](DESIGN_KO.md), 사용법: [README_KO.md](README_KO.md), 기록 줄 표: [../n6_flight_tag/README_KO.md](../n6_flight_tag/README_KO.md)
 - 상태 (2026-11-28): PC 시험 통과, 6대 빌드 끝. **보드 시험 전.**
 
+> **주의 (2026-11-30):** 이 폴더의 `build/` 이미지는 `tagf-v2-lfs` 위에 만든 `tagf-v2-log`다. 11-29 밤부터 기체에는 `tagf-v3.7b`가 있다(`VERSIONS.md`). **이 이미지를 쓰면 보드 점 이동, UWB 위치, TT-D-ERG가 없어지고 `n6_swarm.py`를 쓸 수 없다.** 소스는 `tagf-v3.7b-log`로 옮겼지만 다시 빌드하지 않았다. 새로 빌드하기 전에는 기체에 쓰지 않는다.
+
+새로 빌드할 때 할 일: `FSBL_main_v3.c`(명령어·데이터 캐시, MPU)를 `main.c`로 넣고 `--app-link`로 빌드한다. 로더와 기본 펌웨어의 크기(11-30 어림: 약 215 KB, 자리 255 KB)를 확인하고, 캐시를 켠 펌웨어가 로더에서 넘어가는지 RAM 시험부터 다시 한다. 아래의 `tagf-v2-log`는 `tagf-v3.7b-log`로 읽는다.
+
 ## 0. 지킬 것
 
 - 프롭은 1~6단계 동안 뺀다. 7단계(호버)에서만 단다.
@@ -124,7 +128,7 @@ VCP를 볼 수 없는 비행 구성이면, 위 확인은 8단계에서 SD 기록
 | `A` | 20 Hz | |
 | `O` | 20 Hz (광류 센서) | |
 | `B` | 2 Hz | |
-| `G`, `M` | `n6_fly.py`가 보낸 만큼 (이륙·LAND 명령 등) | |
+| `H`, `M` | `n6_fly.py`가 보낸 만큼 (이륙·LAND 명령 등) | |
 
 - [ ] `python firmware\uwb\n6_flight_tag\tools\frame_measure.py --tag-logs results\<...>\tag<N>_run*.raw.log`로 읽혀서 깨진 줄 수가 0 또는 거의 0
 - [ ] `D` 줄의 SD 버린 글자 수(`dropped`)가 0

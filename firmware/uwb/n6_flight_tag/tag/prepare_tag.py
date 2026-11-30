@@ -112,7 +112,7 @@ def prepare(fsbl: Path, antenna_delay: int, packets: str = "9", opt: str = "", s
                                 f"#define TAGF_BUILD_OPT \"{opt or 'project'}\"\n"
                                 f"#define TAGF_SD {int(sd)}\n#define TAGF_FRAME_US {frame_us}\n"
                                 f"#define TAGF_FLIGHT {int(flight)}\n", encoding="ascii")
-        for name in ("fcl.c", "fcl.h", "flight.c", "flight.h", "link_failsafe.h"):
+        for name in ("fcl.c", "fcl.h", "flight.c", "flight.h"):
             if flight:
                 shutil.copyfile(source / name, example / name)
             elif (example / name).exists():

@@ -19,8 +19,34 @@ enum {
 };
 
 static SD_HandleTypeDef hsd;
-static uint8_t ring[RING][BLOCK] __attribute__((aligned(32)));
+static uint8_t ring[RING][BLOCK] __attribute__((aligned(32)));   /* MPU 구역 0 = 캐시 안 됨 (sdlog_cache_setup) */
 static uint32_t head, tail;   /* head 섹터에 채우는 중, tail 부터 쓴다 */
+
+/* 2026-11-27 tagf-v3.2: 데이터 캐시를 켜기 전에 부른다 (main.c, HAL_Init 앞).
+ * 지금 SD 는 DMA 를 쓰지 않는다: HAL_SD_WriteBlocks_IT 와 HAL_SD_ReadBlocks 는 CPU 가 SDMMC FIFO 에 직접 넣고 뺀다
+ * (이 HAL 판에서 IDMA 는 _DMA 함수에서만 켜진다). 그래도 나중에 _DMA 로 바꾸어도 기록이 깨지지 않게,
+ * 쓰기 버퍼 ring 만 MPU 로 "일반 메모리, 캐시 안 됨" 구역으로 둔다. 나머지 메모리는 기본 지도(PRIVDEFENA) 그대로다.
+ * ring 은 32 바이트 정렬이고 크기 32 KB 라서 구역 경계(32 바이트 단위)와 정확히 맞는다. */
+void sdlog_cache_setup(void)
+{
+    MPU_Attributes_InitTypeDef attr = { 0 };
+    MPU_Region_InitTypeDef region = { 0 };
+    HAL_MPU_Disable();
+    attr.Number = MPU_ATTRIBUTES_NUMBER0;
+    attr.Attributes = INNER_OUTER(MPU_NOT_CACHEABLE);
+    HAL_MPU_ConfigMemoryAttributes(&attr);
+    region.Enable = MPU_REGION_ENABLE;
+    region.Number = MPU_REGION_NUMBER0;
+    region.AttributesIndex = MPU_ATTRIBUTES_NUMBER0;
+    region.BaseAddress = (uint32_t)&ring[0][0];
+    region.LimitAddress = (uint32_t)&ring[0][0] + sizeof(ring) - 1U;
+    region.AccessPermission = MPU_REGION_ALL_RW;
+    region.DisableExec = MPU_INSTRUCTION_ACCESS_DISABLE;
+    region.DisablePrivExec = MPU_PRIV_INSTRUCTION_ACCESS_DISABLE;
+    region.IsShareable = MPU_ACCESS_NOT_SHAREABLE;
+    HAL_MPU_ConfigRegion(&region);
+    HAL_MPU_Enable(MPU_PRIVILEGED_DEFAULT);
+}
 static uint32_t fill;         /* head 섹터에 찬 글자 수 */
 static uint32_t last_append_ms, write_start_ms, write_start_cycles;
 static uint8_t retries;
