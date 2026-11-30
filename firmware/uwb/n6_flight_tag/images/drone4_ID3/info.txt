@@ -1,0 +1,10 @@
+태그 tagf-v3.7b (명령 판 4), 태그 번호 3 (4호기). 2026-11-29 21:14 빌드 (17:35 의 2·4·5번과 같은 소스, 같은 빌드 스크립트).
+v3.7 (TT-D-ERG, 가상 장애물, 기체끼리 위치·관 주고받기) + 2~3대 비행 전 안전 수정 (fcl.h 의 9 "v3.7b"):
+  날고 있는 이웃 옆 곧은 이동 거절 (10 s 기억, A1 끊김에도), 보드 제어와 상관없이 '날고 있음' 알림 (상태 3, 관 AIR),
+  곧은 이동 중 이웃이 뜨면 멈춤, 관 없이 나는 이웃이면 TT-D-ERG 목표 멈춤, 같은 태그 번호 보드 감지 (op 1/2/13 거절 14),
+  옛 펌웨어 이웃 감지, op 1 에서 FC 만 표시 지움, TT-D-ERG 속도 한도, 서는 자리 계산 고침 (fixA), 장애물 근처 도착 판정.
+v3.5b/v3.7 의 안전 규칙은 모두 그대로 (높이 한도, UWB 끊김 착륙, FC 위치 늦음, LAND, 킬). FC 펌웨어는 바꾸지 않는다.
+소스 C:\n6\tagv3_stage40\tag, 빌드 C:\n6\b\build_v37_stage.ps1 -Src C:\n6\tagv3_stage40\tag -Ver tagf-v3.7b -Tag v37b -NoBench -Ids 3.
+PC 시험: test_fcl 124, test_ufuse 168, test_program_fcl 27, test_nbr 79, test_tgoto 104, test_ttd 180 모두 통과.
+되돌리기: 올리기 전에 flash_tag.py 가 읽어 둔 실험\backups\<ST-LINK 번호>_<시각>.bin, 또는 ..\..\8_점이동_1대\태그_v3.5b.
+SHA-256 2a1c43572269fce5e4c1a80ea7764e3b2388e41ff46effd4b0726ed1cd0ea9f2

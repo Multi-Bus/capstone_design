@@ -26,3 +26,9 @@ firmware/uwb/protocol/test/test_uwb_protocol
 *.exe
 *.o
 gcs/tools/dev/sim_out/
+
+# 인계 도구가 만드는 것: 보드 백업, 빌드 결과, 노트북 파라미터 덤프
+firmware/uwb/n6_flight_tag/backups/
+firmware/uwb/anchor_dwm3001_frame/build/
+firmware/uwb/anchor_dwm3001_frame/backups/
+params_live_*.parm
