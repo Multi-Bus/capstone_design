@@ -5,6 +5,7 @@
 gcc 가 있어야 C 쪽을 시험한다(없으면 그 시험은 건너뜀).
 """
 import ctypes
+import re
 import shutil
 import struct
 import subprocess
@@ -130,3 +131,58 @@ def test_app_link_patch(tmp_path):
     assert b"*/ NVIC_SystemReset();\r\n  while" in (fsbl / "Core" / "Src" / "stm32n6xx_it.c").read_bytes()
     with pytest.raises(ValueError):
         prepare_tag.set_app_link(fsbl)        # 두 번 바꾸지 않는다
+
+
+def fake_projects(tmp_path):
+    """prepare_tag 이 손대는 파일만 있는 가짜 핸드오프 프로젝트와 ST 패키지."""
+    fsbl = tmp_path / "FSBL"
+    uwb = fsbl / "Core" / "UWB" / "Src"
+    example = uwb / "examples" / "ex_05b_ds_twr_resp"
+    for folder in (example, fsbl / "Core" / "Src", fsbl / "Core" / "Inc"):
+        folder.mkdir(parents=True, exist_ok=True)
+    (uwb / "example_selection.h").write_text("//#define TEST_DS_TWR_RESPONDER\n", encoding="utf-8")
+    (example / "ds_twr_responder.c").write_text("team\n", encoding="utf-8")
+    (fsbl / "Core" / "Src" / "main.c").write_text("team main\n", encoding="utf-8")
+    (fsbl / "Core" / "Inc" / "stm32n6xx_hal_conf.h").write_text("/*#define HAL_SD_MODULE_ENABLED   */\n",
+                                                                encoding="utf-8")
+    hal = tmp_path / "pkg" / "Drivers" / "STM32N6xx_HAL_Driver"
+    (hal / "Src").mkdir(parents=True)
+    (hal / "Src" / "stm32n6xx_hal_sd.c").write_text("", encoding="utf-8")
+    return fsbl, example, tmp_path / "pkg"
+
+
+def test_flight_prepare_installs_every_included_file(tmp_path):
+    tag = HERE.parents[1] / "n6_flight_tag" / "tag"
+    sys.path.insert(0, str(tag))
+    import prepare_tag
+    fsbl, example, package = fake_projects(tmp_path)
+    prepare_tag.prepare(fsbl, 16385, packets="f", opt="", tag_id=2, sd=True, st_package=package, flight=True)
+    todo, seen = ["tag_f.c", "flight.c", "fcl.c", "upos.c", "ufuse.c", "ttderg.c", "sdlog.c", "sdfat.c"], set()
+    while todo:
+        name = todo.pop()
+        if name in seen or not (tag / name).is_file():     # SDK 와 설정 헤더는 tag/ 에 없다
+            continue
+        seen.add(name)
+        todo += re.findall(r'^#include "([^"]+)"', (tag / name).read_text(encoding="utf-8"), re.M)
+    assert {"ttderg_impl.inc", "upos.h", "ufuse.h"} <= seen
+    missing = sorted(n for n in seen - {"tag_f.c"} if not (example / n).is_file())
+    assert missing == []
+    assert (example / "ds_twr_responder.c").read_bytes() == (tag / "tag_f.c").read_bytes()
+    assert (fsbl / "Core" / "Src" / "main.c").read_bytes() == (tag.parent / "FSBL_main_v3.c").read_bytes()
+
+
+def test_non_flight_prepare_keeps_team_main_and_drops_flight_files(tmp_path):
+    sys.path.insert(0, str(HERE.parents[1] / "n6_flight_tag" / "tag"))
+    import prepare_tag
+    fsbl, example, package = fake_projects(tmp_path)
+    (example / "ttderg.c").write_text("stale\n", encoding="utf-8")
+    prepare_tag.prepare(fsbl, 16385, packets="f", tag_id=0, sd=True, st_package=package)
+    assert not (example / "ttderg.c").exists() and not (example / "fcl.c").exists()
+    assert (fsbl / "Core" / "Src" / "main.c").read_text(encoding="utf-8") == "team main\n"
+
+
+def test_default_names_fit_the_header():
+    for source in (HERE / "sd_app.py", LOADER / "prepare_loader.py"):
+        name = re.search(r'--(?:builtin-)?name", default="([^"]+)"', source.read_text(encoding="utf-8")).group(1)
+        assert name == "v3.7b-log" and len(name) <= 12
+    assert sd_app.build(image(), 3)[20:32].rstrip(b"\0") == b"v3.7b-log"

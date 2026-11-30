@@ -27,6 +27,9 @@ APP_LINK_ROM = ("ORIGIN = 0x34180400,   LENGTH = 255K", "ORIGIN = 0x34000400,   
 HARDFAULT_MARK = "/* USER CODE END HardFault_IRQn 0 */"
 INTERVAL_MAX = 2900  # frames.h 의 UWB7_INTERVAL_MAX
 TIME_MIN = 200       # frames.h 의 UWB7_TIME_MIN
+# 비행용에만 들어가는 소스 (build/build_v37_stage.ps1 의 $files 가운데 frames, radio, sdlog 를 뺀 것)
+FLIGHT_FILES = ("fcl.c", "fcl.h", "flight.c", "flight.h", "upos.c", "upos.h", "ufuse.c", "ufuse.h",
+                "ttderg.c", "ttderg.h", "ttderg_impl.inc")
 
 
 def set_optimization(fsbl: Path, level: str) -> None:
@@ -112,7 +115,7 @@ def prepare(fsbl: Path, antenna_delay: int, packets: str = "9", opt: str = "", s
                                 f"#define TAGF_BUILD_OPT \"{opt or 'project'}\"\n"
                                 f"#define TAGF_SD {int(sd)}\n#define TAGF_FRAME_US {frame_us}\n"
                                 f"#define TAGF_FLIGHT {int(flight)}\n", encoding="ascii")
-        for name in ("fcl.c", "fcl.h", "flight.c", "flight.h"):
+        for name in FLIGHT_FILES:
             if flight:
                 shutil.copyfile(source / name, example / name)
             elif (example / name).exists():
@@ -128,6 +131,9 @@ def prepare(fsbl: Path, antenna_delay: int, packets: str = "9", opt: str = "", s
             sys.path.insert(0, str(source.parent / "sdcheck"))
             import prepare_sdcheck
             prepare_sdcheck.add_hal_sd(fsbl, Path(st_package))
+        if flight:
+            # tagf-v3.2 부터: 명령어, 데이터 캐시를 켜고 SD 쓰기 버퍼만 캐시 안 되는 구역에 두는 main.c
+            shutil.copyfile(source.parent / "FSBL_main_v3.c", fsbl / "Core" / "Src" / "main.c")
     elif frame_config.exists():
         frame_config.unlink()
     if packets == "7":
