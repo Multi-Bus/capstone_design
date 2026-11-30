@@ -34,7 +34,9 @@ def build(image: bytes, tag_id: int, fw_name: str = "v3.7b-log") -> bytes:
         raise ValueError("firmware name must be at most 12 ASCII characters")
     header = struct.pack("<4sHBBIII12s", b"N6AP", VERSION, tag_id, 0, LOAD_ADDR, len(image),
                          zlib.crc32(image), label)
-    return header + image
+    # 로더는 파일 크기를 섹터 수(512바이트)로 내려 읽는다(sdfat.c). 배수가 아니면 reason=bad_length 가 된다
+    data = header + image
+    return data + bytes(-len(data) % 512)
 
 
 def write_card(folder: str, data: bytes) -> Path:
@@ -60,7 +62,8 @@ def main():
     where.add_argument("--out", type=Path, help="파일로만 만들 경로")
     opt = p.parse_args()
     try:
-        data = build(opt.image.read_bytes(), opt.tag_id, opt.name)
+        image = opt.image.read_bytes()
+        data = build(image, opt.tag_id, opt.name)
         if opt.out:
             opt.out.write_bytes(data)
             path = opt.out
@@ -68,7 +71,7 @@ def main():
             path = write_card(opt.drive, data)
     except (OSError, ValueError) as error:
         sys.exit(str(error))
-    print(f"만들었습니다: {path} (id {opt.tag_id}, 펌웨어 {len(data) - 32} 바이트, CRC 0x{zlib.crc32(data[32:]):08x}). "
+    print(f"만들었습니다: {path} (id {opt.tag_id}, 펌웨어 {len(image)} 바이트, CRC 0x{zlib.crc32(image):08x}). "
           "카드를 '안전하게 제거'한 뒤 보드에 꽂으세요.")
 
 

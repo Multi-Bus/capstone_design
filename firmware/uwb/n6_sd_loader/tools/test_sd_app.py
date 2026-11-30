@@ -69,7 +69,8 @@ def test_header_layout():
     data = sd_app.build(image(), 3, "tagf-v2-lfs")
     magic, version, tag, _, load, length, crc, name = struct.unpack_from("<4sHBBIII12s", data)
     assert (magic, version, tag, load, length) == (b"N6AP", 1, 3, BASE, 4000)
-    assert crc == zlib.crc32(data[32:]) and name.rstrip(b"\0") == b"tagf-v2-lfs" and len(data) == 4032
+    assert crc == zlib.crc32(data[32:4032]) and name.rstrip(b"\0") == b"tagf-v2-lfs"
+    assert len(data) == 4096 and data[4032:] == bytes(64)     # 파일 크기는 섹터의 배수, 남는 칸은 0
 
 
 def test_build_rejects_non_app_link_image():
@@ -84,9 +85,9 @@ def test_c_accepts_good_file(lib):
     data = sd_app.build(image(), 3, "abc")
     header = Header()
     assert lib.app_check_header(data[:32], 3, len(data), ctypes.byref(header)) == 0
-    assert (header.length, header.crc, header.name) == (4000, zlib.crc32(data[32:]), b"abc")
+    assert (header.length, header.crc, header.name) == (4000, zlib.crc32(data[32:4032]), b"abc")
     assert check(lib, data) == "ok"
-    assert check(lib, data, file_bytes=(len(data) + 511) // 512 * 512) == "ok"   # 섹터 단위로 올린 크기
+    assert check(lib, data, file_bytes=len(data) // 512 * 512) == "ok"   # 보드: sdfat 은 섹터 수로 내려 준다
 
 
 def test_c_crc_matches_zlib(lib):
@@ -103,8 +104,8 @@ def test_c_crc_matches_zlib(lib):
     (lambda d: d[:8] + struct.pack("<I", 0x34180400) + d[12:], "bad_length"),
     (lambda d: d[:12] + struct.pack("<I", 0) + d[16:], "bad_length"),
     (lambda d: d[:12] + struct.pack("<I", 513 * 1024) + d[16:], "bad_length"),
-    (lambda d: d[:-1], "bad_length"),
-    (lambda d: d[:-1] + bytes([d[-1] ^ 1]), "bad_crc"),
+    (lambda d: d[:4031], "bad_length"),                                       # 펌웨어 끝 한 바이트가 없음
+    (lambda d: d[:4031] + bytes([d[4031] ^ 1]) + d[4032:], "bad_crc"),      # 펌웨어 끝 바이트가 틀림
 ])
 def test_c_reasons(lib, change, reason):
     assert check(lib, change(sd_app.build(image(), 3))) == reason
