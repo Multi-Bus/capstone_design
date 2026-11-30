@@ -26,6 +26,20 @@
  *   - 기록 줄을 글자로 만드는 일과 SD 쓰기는 프레임의 조용한 구간(무선이 끝난 뒤)에만 한다.
  *   - UART 는 921600 bit/s 로 바꾼다(줄이 많아져서).
  *
+ * 3판 (tagf-v3.6, 비행용 빌드): 방송 조각의 [20..51] 에 내 상태 32바이트 (frames.h 의 "3판", fcl.h 의 8).
+ *   - 보내기: 제어 계산(조용한 구간)에서 다음 프레임에 보낼 상태를 만들어 두고, prepare_next 가 방송 데이터를 칩에 쓰기 전에
+ *     32바이트만 덮어쓴다. 무선 구간에는 계산도 SPI 도 늘지 않는다 (칩에 쓰는 110바이트는 전과 같다).
+ *   - 받기: 머리(HEAD_BYTES 52, 전부터 읽던 것)의 [20..51] 을 보낸 태그 칸에 옮겨 두고, 제어 계산 때 fcl 로 넘긴다.
+ *   - TAGF_BENCH 1 (보드만 시험, FC·노트북 없음): 앵커 좌표를 펌웨어가 넣고 TAGF_BENCH_HEIGHT_MM 높이로 위치를 푼다.
+ * 4판 (tagf-v3.7): 둘째 조각(조각 1)의 [20..51] 에 TT-D-ERG 관 2 (frames.h 의 "4판", fcl.h 의 9). 첫 조각은 3판 그대로.
+ *   - 보내기: 첫 조각 송신이 끝난 뒤(TXFRS) 둘째 조각을 예약하기 전에 [15..51] 37바이트를 한 번에 쓴다 (전에는 [15] 1바이트).
+ *     시간: 조각 간격 frag x 10 µs (기본 600) 가운데 첫 조각이 RMARKER 뒤로 약 180 µs, 둘째 조각 프리앰블이 RMARKER 앞 139 µs
+ *     -> 둘째 조각을 예약할 여유 약 280 µs. 37바이트는 SPI 25 MHz 에서 약 13 µs (12.5 MHz 면 26 µs) + HAL 약 10 µs.
+ *     간격이 TUBE_GAP_MIN_US 보다 짧은 설정이거나 보낼 관이 없으면 전처럼 1바이트만 (둘째 조각에 상태가 한 번 더).
+ *   - 받기: 조각 1 의 0xA6 기록은 관 칸에, 조각 0 (과 조각 1 의 상태) 은 상태 칸에 (frames.h 의 uwbf_rx_slot).
+ *   - 제어 계산: 받은 상태·관을 넘긴 뒤 FC 에서 온 것을 다 읽고 fcl_tick 을 한 번 부른다 (TT-D-ERG 걸음이 여기서, 앵커 1 의
+ *     Poll 마다 한 번). 그다음 내 상태·관을 만든다 (이번 걸음의 관이 다음 프레임에 나간다).
+ *
  * 줄 형식
  *   TF_READY,... / TF_INFO,fw=tagf-v2,id=<태그 번호>,tags=<태그 수>,...
  *   F,<프레임>,<기준 시각>,<차례>,<들은 것>,<Response>,<Response 여유 µs>,<되돌림 µs>,<수신오류>,
@@ -72,7 +86,25 @@
 #include "radio.h"
 #include "tag_antenna_delay.h"
 
-#define TAG_FW "tagf-v2-lfs"   /* v2 + n6_bridge link_failsafe.h */
+#define TAG_FW "tagf-v3.7b" /* 2026-11-29 v3.7b: v3.7 검토 뒤 (판 번호 4 그대로, fcl.h 의 9 "v3.7b"): 날고 있는 이웃을 10 s
+                            *   쥠 (Poll 끊김에도), 보드 제어와 상관없는 '날고 있음' (상태 3, 관 AIR), 곧은 이동 중 이웃이 뜨면 멈춤,
+                            *   관 없이 나는 이웃 옆에서 p^r 멈춤, 내 번호를 쓰는 보드 (거절 14), 옛 이웃, op 1 에서 FC 만 지움,
+                            *   TT-D-ERG 속도 한도 = DSM 의 v_max, step_clamp 2 의 갈림 조건 (검토 fixA), p^v 가 선 자리 도착.
+                            *   2차 검토 (fcl.h 의 9 "v3.7b 2차 검토"): 상태 기록 [22] = 1 (높이로 보는 날고 있음은 v3.7 이전
+                            *   보드만, 시험 보드 RAW_UWB 는 빼고), 관 없이 나는 이웃으로 멈춘 동안 도착 안 셈·풀리면 목표로,
+                            *   op 1 도 번호 겹침 거절, 시작 프레임 벽 조건 R_a + 2 cm, TGOTO 4194304, 같은 방송은 받은 프레임으로.
+                            * 2026-11-29 v3.7: TT-D-ERG (시뮬레이터 쪽 C 판 v2, double). 둘째 방송 조각 [20..51] 에 관 2,
+                            *   제어 계산 끝에 TT-D-ERG 한 걸음 (fcl_tick), op 11~14 (fcl.h 의 9).
+                            * 2026-11-29 v3.6: 기체끼리 위치 나누기 (방송 조각 [20..51] 에 내 상태, 받으면 N 줄·NBR, fcl.h 의 8)
+                            *   + 보드만 시험 TAGF_BENCH (앵커 좌표를 펌웨어에, FC·노트북 없이).
+                            * 2026-11-29 v3.5: 11-29 3호기 비행 분석 뒤 (판 3: echo/token, 태그 모드 BLE 줄임, op 2 로 오르기·높이
+                            *   지키기, LAG 0.3, 도착 0.5 s, 착륙 멈춤·느리게, UWB 5 s 끊김 착륙, 스트림 바꾸기 막기. fcl.h 의 7).
+                            * 2026-11-28 v3.4: 점 이동 제어를 이 보드가 함 (위치 합치기 ufuse.c, 50 Hz 속도 명령, fcl.h 의 7).
+                            * 2026-11-28 v3.3: 내 차례의 거리 셋으로 UWB 위치를 풀어 노트북에 보냄 (upos.c, fcl.h 의 6).
+                            * 2026-11-27 v3.2: 데이터 캐시 켬 (FSBL main.c), SD 쓰기 버퍼만 MPU 로 캐시 안 되는 구역 (sdlog.c).
+                            * 2026-11-25: v2 + 노트북 링크 끊김 시 착륙 후 시동 끔 (fcl.h 의 5) + 위치 50 Hz 지키기
+                            * + 명령어 캐시 (FSBL main.c) + 대본 5 십자, 6 네모.
+                            * 11-26 v3.1: 시동 끔에서 "거리 센서가 높으면 기다림" 을 뺌 (팀 규칙 그대로) */
 #ifndef TAGF_ID
 #error TAGF_ID (0 .. UWBF_TAGS - 1) 를 정해야 합니다.
 #endif
@@ -96,6 +128,18 @@
 #endif
 #if TAGF_FLIGHT
 #include "flight.h"
+#endif
+/* 보드만 시험 (v3.6): FC·노트북 없는 NUCLEO + DWM3000. 11-28 앵커 좌표를 펌웨어가 넣고 (fcl.c 의 fcl_bench),
+ * FC 가 없으니 안테나 높이를 TAGF_BENCH_HEIGHT_MM 으로 보고 UWB 위치를 푼다. 비행용 빌드(TAGF_FLIGHT)에서만 */
+#if defined(TAGF_SIM) || !defined(TAGF_BENCH)
+#undef TAGF_BENCH
+#define TAGF_BENCH 0
+#endif
+#ifndef TAGF_BENCH_HEIGHT_MM
+#define TAGF_BENCH_HEIGHT_MM 1000
+#endif
+#if TAGF_BENCH && !TAGF_FLIGHT
+#error TAGF_BENCH 는 TAGF_FLIGHT 1 과 같이 써야 합니다 (UWB 위치와 방송 상태는 fcl.c 에 있다)
 #endif
 #ifndef TAGF_EARLY_REARM
 #define TAGF_EARLY_REARM 1 /* 방송 조각을 받으면 신호 세기를 읽기 전에 수신부터 다시 켠다 */
@@ -121,11 +165,16 @@ enum {
     TX_DONE_US = 400,     /* 송신 끝 표시를 기다리는 한도: RMARKER 뒤 */
     XCHG_WAIT_US = 350,   /* 교환: 상대 패킷의 RMARKER 예정 시각 뒤 이만큼까지 기다린다 */
     HEAD_BYTES = UWBF_POLL_LEN + UWB3_FCS, /* 받은 패킷에서 읽는 앞부분. 방송 조각은 빈 데이터를 읽지 않는다 */
+    STATE_MAX_FRAMES = 3, /* 내 상태 기록(v3.6)을 이만큼 넘게 못 만들었으면 방송에 싣지 않는다 (빈 무늬 그대로) */
+    TUBE_GAP_MIN_US = 450, /* v3.7: 조각 간격이 이보다 짧으면 둘째 조각에 관을 쓰지 않는다 (180 + 139 + 여유) */
     ACTIONS = UWBF_EXTRA_MAX + 2,
     LED_PERIOD = 250, LED_ON = 5, LED_LONG_PERIOD = 3000, LED_LONG_ON = 50, /* 프레임 수 */
     DT_UNKNOWN = 0x7FFFFFFF,
 };
 #define DTU_40BIT_MASK 0xFFFFFFFFFFULL
+_Static_assert(UWBF_STATE_AT + UWBF_STATE_LEN <= HEAD_BYTES, "방송 조각의 상태 기록은 읽는 머리 안에 있어야 한다");
+_Static_assert((int)UWBF_TUBE_AT + (int)UWBF_TUBE_LEN <= (int)HEAD_BYTES && (int)UWBF_TUBE_LEN == (int)UWBF_STATE_LEN,
+               "관 기록도 머리 안, 같은 크기");
 
 /* ------------------------------------------------------------------ UART: 기다리지 않고 한 글자씩 */
 #ifdef TAGF_SIM
@@ -140,6 +189,14 @@ static inline bool tagf_uart_ready(void) { return (huart1.Instance->ISR & USART_
 static inline void tagf_uart_put(uint8_t value) { huart1.Instance->TDR = value; }
 
 /* MCU 의 마이크로초 시계: CPU 사이클 카운터를 쌓는다. 7초 안에 한 번은 불러야 한다(주 반복문이 늘 부른다) */
+/* SYS_TIME 을 읽기 전에 SYS_STATE 를 한 번 읽는다. DW3xxx 가 수신 중일 때 SYS_TIME 만 읽으면 예전 값이 나온다
+ * (2026-11-25 앵커 1 실기에서 확인, 같은 수정으로 50 Hz 정상. 태그도 RAM 시험에서 7 프레임 뒤 멈춤). */
+static uint32_t sys_hi(void)
+{
+    (void)dwt_read_reg(0xF0030UL); /* SYS_STATE_LO */
+    return dwt_readsystimestamphi32();
+}
+
 static uint32_t tagf_micros(void)
 {
     static uint32_t last, rest, micros;
@@ -286,6 +343,21 @@ static uint32_t work_us, work_max_us;   /* 조용한 구간에 쓴 시간 (프�
 
 /* 다른 태그에게서 마지막으로 받은 방송 (제어 계산이 읽는다) */
 static struct { uint32_t frame; uint16_t serial; uint8_t parts; } neighbor[UWBF_TAGS];
+#if TAGF_FLIGHT
+/* v3.6 기체끼리 위치 나누기 (fcl.h 의 8). 받은 조각의 상태 32바이트를 무선 구간에서 옮겨만 두고 제어 계산 때 fcl 로 넘긴다.
+ * 보낼 내 상태는 제어 계산 때 만들어 두고, 방송 데이터를 칩에 쓸 때 덮어쓴다 */
+static struct flight_nbr_in nbr_in[UWBF_TAGS];
+static uint8_t my_state[UWBF_STATE_LEN];
+static uint32_t my_state_frame;
+static bool my_state_ok;
+/* v3.7 TT-D-ERG 관 2 (fcl.h 의 9): 받은 둘째 조각의 관 기록, 보낼 내 관 */
+static struct flight_nbr_in tube_in[UWBF_TAGS];
+static uint8_t my_tube[UWBF_TUBE_LEN];
+static uint32_t my_tube_frame;
+static bool my_tube_ok;
+#endif
+/* 내 차례에 잰 거리 (tagf-v3.3: 제어 계산이 UWB 위치를 푼다, fcl.h 의 6) */
+static struct { uint32_t frame; int32_t mm[UWB3_ANCHORS]; uint8_t valid; bool fresh; } turn_ranges;
 static struct record open_frame;      /* 지금 프레임의 F 기록 (아직 쌓지 않음) */
 static bool frame_open;
 
@@ -304,8 +376,8 @@ static bool quiet_now(void)
     return phase >= fs.radio_end_us + QUIET_AFTER_US && phase < TAGF_FRAME_US - QUIET_END_US;
 }
 
-/* 제어 계산: 프레임마다 한 번, 무선이 끝난 직후. 이 실험에는 알고리즘이 없어서 받은 방송을 읽기만 하고,
- * 비행용 빌드에서는 대본의 속도 명령을 정해 비행 제어기에 보낸다. 시작과 끝 시각을 F 줄에 남긴다. */
+/* 제어 계산: 프레임마다 한 번, 무선이 끝난 직후. 받은 방송을 세고, 비행용 빌드에서는 대본·점 이동 제어,
+ * UWB 위치, 이웃의 상태 넘기기(v3.6), 다음 프레임에 보낼 내 상태 만들기를 한다. 시작과 끝 시각을 F 줄에 남긴다. */
 static void control_step(void)
 {
     const uint32_t start = tagf_micros() - fs.t0_micros;
@@ -321,6 +393,19 @@ static void control_step(void)
     const bool log_ok = false;   /* SD 없이 만든 비행용 빌드는 대본을 시작하지 않는다 */
 #endif
     flight_control(fs.frame, &fs.ctl, log_ok);
+    if (turn_ranges.fresh) {
+        turn_ranges.fresh = false;
+        if (turn_ranges.frame == fs.frame) {
+            flight_uwb(fs.frame, turn_ranges.mm, turn_ranges.valid);
+        }
+    }
+    flight_neighbors(nbr_in, UWBF_TAGS, fs.frame);
+    flight_tubes(tube_in, UWBF_TAGS, fs.frame);    /* v3.7: 이웃의 관 2 */
+    flight_after_control();                        /* v3.7: FC 에서 온 것을 다 읽고 fcl_tick (TT-D-ERG 한 걸음, fcl.h 의 9) */
+    my_state_ok = flight_state_record(my_state);   /* 위치 풀이 뒤에: 이번 차례의 UWB 도 들어가게 */
+    my_state_frame = fs.frame;
+    my_tube_ok = flight_tube_record(my_tube);      /* 방금 걸음의 관 (보낼 것이 없으면 거짓: 둘째 조각은 상태 그대로) */
+    my_tube_frame = fs.frame;
 #endif
     const uint32_t end = tagf_micros() - fs.t0_micros;
     fs.control_done = true;
@@ -461,7 +546,7 @@ static uint32_t wait_rx_until(uint32_t stop_hi)
         if (status & UWB3_RX_EVENTS) {
             return status;
         }
-        if ((int32_t)(dwt_readsystimestamphi32() - stop_hi) >= 0) {
+        if ((int32_t)(sys_hi() - stop_hi) >= 0) {
             return 0;
         }
     }
@@ -614,6 +699,13 @@ static void prepare_next(void)
         length = UWBF_XCHG_LEN;
     } else {
         uwbf_encode_data(fs.buffer, &p);
+#if TAGF_FLIGHT
+        /* v3.6: [20..51] 에 내 상태 (지난 제어 계산에서 만든 것, 32바이트 복사만). 너무 오래됐으면 빈 무늬 그대로.
+         * 둘째 조각은 조각 번호만 고쳐 쓰므로 같은 상태가 간다 (v3.7: 관이 있으면 둘째 조각은 관, run_broadcast) */
+        if (my_state_ok && fs.frame - my_state_frame <= STATE_MAX_FRAMES) {
+            memcpy(fs.buffer + UWBF_STATE_AT, my_state, UWBF_STATE_LEN);
+        }
+#endif
     }
     (void)dwt_writetxdata(length, fs.buffer, 0);
     dwt_writetxfctrl(length + UWB3_FCS, 0, 1);
@@ -658,7 +750,7 @@ static bool send_at(uint32_t us, uint8_t mode, struct record *r)
     }
     const uint32_t give_up = hi + uwb7_us_to_hi(TX_DONE_US);
     while (!(dwt_readsysstatuslo() & DWT_INT_TXFRS_BIT_MASK)) {
-        if ((int32_t)(dwt_readsystimestamphi32() - give_up) >= 0) {
+        if ((int32_t)(sys_hi() - give_up) >= 0) {
             dwt_forcetrxoff();
             return false;
         }
@@ -711,7 +803,7 @@ static struct record received_record(const struct uwbf_packet *p, uint16_t lengt
     return r;
 }
 
-/* 방송: 조각 2개. 둘째 조각은 조각 번호 한 바이트만 고쳐 쓴다 */
+/* 방송: 조각 2개. 둘째 조각은 조각 번호 한 바이트만 고쳐 쓴다 (v3.7: 관이 있으면 [15..51] 을 고쳐 써 관 2 를 싣는다) */
 static void run_broadcast(const struct action *a)
 {
     struct uwbf_packet p = { fs.frame, serial_next++, UWBF_DATA, TAGF_ID, UWBF_NOBODY, a->slot, 0, UWBF_DATA_FRAGS };
@@ -720,8 +812,18 @@ static void run_broadcast(const struct action *a)
     p.part = 1;
     const uint32_t us2 = a->us + 10U * fs.ctl.frag;
     struct record second = packet_record(a->type, 'T', &p, UWBF_DATA_LEN, us2);
-    uint8_t part = 1;
-    (void)dwt_writetxdata(1, &part, 15);
+#if TAGF_FLIGHT
+    /* v3.7: 둘째 조각에 관 2. [15..51] 을 한 번에 (조각 번호 + 바뀌지 않는 4바이트 + 관 32바이트, 위 머리말의 시간) */
+    if (my_tube_ok && fs.frame - my_tube_frame <= STATE_MAX_FRAMES && 10U * fs.ctl.frag >= TUBE_GAP_MIN_US) {
+        uint8_t patch[UWBF_PART1_PATCH_LEN];
+        uwbf_part1_patch(patch, TAGF_ID, p.serial, my_tube);
+        (void)dwt_writetxdata(UWBF_PART1_PATCH_LEN, patch, UWBF_PART1_PATCH_AT);
+    } else
+#endif
+    {
+        uint8_t part = 1;
+        (void)dwt_writetxdata(1, &part, 15);
+    }
     const uint32_t hi2 = slot_hi(us2);
     dwt_setdelayedtrxtime(hi2);
     const bool sent2 = dwt_starttx(DWT_START_TX_DELAYED) == DWT_SUCCESS;
@@ -732,7 +834,7 @@ static void run_broadcast(const struct action *a)
         const uint32_t give_up = hi2 + uwb7_us_to_hi(TX_DONE_US);
         second.u.p.ok = 1;
         while (!(dwt_readsysstatuslo() & DWT_INT_TXFRS_BIT_MASK)) {
-            if ((int32_t)(dwt_readsystimestamphi32() - give_up) >= 0) {
+            if ((int32_t)(sys_hi() - give_up) >= 0) {
                 dwt_forcetrxoff();
                 second.u.p.ok = 0;
                 break;
@@ -855,7 +957,7 @@ static bool action_due(void)
         return false;
     }
     const uint32_t stop_hi = slot_hi(us) - uwb7_us_to_hi(UWB7_SHR_US + ACT_LEAD_US);
-    return (int32_t)(dwt_readsystimestamphi32() - stop_hi) >= 0;
+    return (int32_t)(sys_hi() - stop_hi) >= 0;
 }
 
 /* 곧 보내야 해서 수신을 다시 켤 틈이 없는가 */
@@ -880,7 +982,7 @@ static void begin_frame(const struct uwbf_frame *info, uint64_t poll1_rx)
     fs.locked = true;
     fs.frame = info->frame;
     fs.t0 = poll1_rx;
-    fs.t0_micros = tagf_micros() - since_us(poll1_rx, dwt_readsystimestamphi32());
+    fs.t0_micros = tagf_micros() - since_us(poll1_rx, sys_hi());
     fs.timing = info->timing;
     fs.ctl = info->ctl;
     fs.flags = info->flags;
@@ -925,8 +1027,9 @@ static void begin_frame(const struct uwbf_frame *info, uint64_t poll1_rx)
     }
 }
 
-/* 드론이 보낸 패킷(방송 조각, 일정, 교환)을 받았다 */
-static void on_drone_packet(const struct uwbf_packet *p, const struct uwbf_control *sched, uint16_t length)
+/* 드론이 보낸 패킷(방송 조각, 일정, 교환)을 받았다. head 는 읽은 앞부분 (have 바이트) */
+static void on_drone_packet(const struct uwbf_packet *p, const struct uwbf_control *sched, uint16_t length,
+                            const uint8_t *head, uint16_t have)
 {
     note_frame(p->frame, (uint8_t)(p->frame % UWBF_TAGS));
     struct record r = received_record(p, length);
@@ -937,7 +1040,24 @@ static void on_drone_packet(const struct uwbf_packet *p, const struct uwbf_contr
             neighbor[p->sender].parts = 0;
         }
         neighbor[p->sender].parts |= (uint8_t)(1U << p->part);
+#if TAGF_FLIGHT
+        /* v3.6: 보낸 기체의 상태. 이미 읽은 머리에서 32바이트를 옮겨만 둔다 (푸는 것은 제어 계산 때, 마지막 것이 남음).
+         * v3.7: 조각 1 의 관 2 (0xA6) 는 관 칸에 (frames.h 의 uwbf_rx_slot) */
+        if (have >= UWBF_STATE_AT + UWBF_STATE_LEN) {
+            const int slot = uwbf_rx_slot(p->part, head + UWBF_STATE_AT);
+            struct flight_nbr_in *in = slot == UWBF_RX_TUBE ? &tube_in[p->sender] : slot == UWBF_RX_STATE ? &nbr_in[p->sender] : NULL;
+            if (in != NULL) {
+                memcpy(in->rec, head + UWBF_STATE_AT, UWBF_STATE_LEN);
+                in->frame = p->frame;
+                in->fresh = true;
+            }
+        }
+#endif
     }
+#if !TAGF_FLIGHT
+    (void)head;
+    (void)have;
+#endif
     const bool mine = fs.have_t0 && fs.frame == p->frame;
     if (p->type == UWBF_SCHED && mine && (fs.flags & UWBF_FLAG_COORD_DRONE) && !fs.have_sched &&
         p->sender == UWBF_COORD_DRONE_ID) {
@@ -1009,7 +1129,7 @@ static void run_bundle(struct uwb3_key key, const struct uwbf_frame *info, uint6
     while (more) {
         rx_on();
         receiving = true;
-        now_hi = dwt_readsystimestamphi32();
+        now_hi = sys_hi();
         if (since_us(last_rx, now_hi) > turn_us) {
             turn_us = since_us(last_rx, now_hi);
         }
@@ -1052,7 +1172,7 @@ static void run_bundle(struct uwb3_key key, const struct uwbf_frame *info, uint6
     uwbf_encode_response(frame, &response);
     dwt_setdelayedtrxtime(resp_hi);
     const int sent = uwb3_send(frame, UWBF_RESPONSE_LEN, DWT_START_TX_DELAYED | DWT_RESPONSE_EXPECTED);
-    now_hi = dwt_readsystimestamphi32();
+    now_hi = sys_hi();
     dwt_writesysstatuslo(UWB3_RX_EVENTS); /* Poll 의 수신 표시를 지운다. 송신 끝 표시는 건드리지 않는다 */
     char kind = 'N';
     uint32_t end_seen_hi = now_hi;
@@ -1090,7 +1210,7 @@ static void run_bundle(struct uwb3_key key, const struct uwbf_frame *info, uint6
                     }
                 } else {
                     /* 어느 앵커의 Final 자리였는지는 시각으로 가린다 */
-                    const uint32_t since_hi = dwt_readsystimestamphi32() - final_shr_hi;
+                    const uint32_t since_hi = sys_hi() - final_shr_hi;
                     const uint32_t slot = (int32_t)since_hi > 0 ? since_hi / slot_hi : 0U;
                     if (slot < UWB3_ANCHORS && x[slot].have_poll && !x[slot].have_final) {
                         x[slot].end = 'E';
@@ -1102,18 +1222,18 @@ static void run_bundle(struct uwb3_key key, const struct uwbf_frame *info, uint6
                     break;
                 }
                 rx_on();
-                now_hi = dwt_readsystimestamphi32();
+                now_hi = sys_hi();
                 if ((int32_t)(now_hi - end_hi) >= 0) {
                     break;
                 }
                 if (last != NULL && since_us(last->final_rx, now_hi) > turn_us) {
                     turn_us = since_us(last->final_rx, now_hi);
                 }
-            } else if ((int32_t)(dwt_readsystimestamphi32() - end_hi) >= 0) {
+            } else if ((int32_t)(sys_hi() - end_hi) >= 0) {
                 break;
             }
         }
-        end_seen_hi = dwt_readsystimestamphi32();
+        end_seen_hi = sys_hi();
         dwt_forcetrxoff();
         dwt_writesysstatuslo(UWB3_ATTEMPT_EVENTS);
     }
@@ -1124,6 +1244,8 @@ static void run_bundle(struct uwb3_key key, const struct uwbf_frame *info, uint6
         power = uwb3_read_power();
     }
     const uint32_t response_tx = (uint32_t)uwb3_timestamp(true);
+    turn_ranges.frame = info->frame;
+    turn_ranges.valid = 0;
     for (unsigned i = 0; i < UWB3_ANCHORS; ++i) {
         struct exchange *e = &x[i];
         if (!e->have_poll) {
@@ -1142,11 +1264,16 @@ static void run_bundle(struct uwb3_key key, const struct uwbf_frame *info, uint6
                 r.u.r.rssi = power.rssi;
                 r.u.r.first_path = power.first_path;
             }
+            if (r.u.r.valid) {
+                turn_ranges.mm[i] = r.u.r.mm;
+                turn_ranges.valid |= (uint8_t)(1U << i);
+            }
         } else {
             r.u.r.end_ns = hi32_to_ns(end_seen_hi - hi32_of(e->poll_rx));
         }
         push_record(&r);
     }
+    turn_ranges.fresh = true;
     open_frame.u.f.response = kind;
     open_frame.u.f.turn_us = (uint16_t)(turn_us > 65535U ? 65535U : turn_us);
 }
@@ -1182,10 +1309,11 @@ int ds_twr_responder(void)
     dwt_setrxtimeout(0);
     test_run_info((unsigned char *)"TF_READY,channel=5");
     snprintf(line, sizeof(line), "TF_INFO,fw=" TAG_FW ",id=%u,tags=%u,addr=%u,ant_dly=%u,records=%u,sd=%u,flight=%u,"
-             "frame_us=%u,data_bytes=%u,xchg_bytes=%u,early_rearm=%u,opt=" TAGF_BUILD_OPT,
+             "frame_us=%u,data_bytes=%u,xchg_bytes=%u,early_rearm=%u,bench=%u,opt=" TAGF_BUILD_OPT,
              (unsigned)TAGF_ID, (unsigned)UWBF_TAGS, (unsigned)(UWB3_TAG + TAGF_ID), (unsigned)UWB3_ANTENNA_DELAY,
              (unsigned)RECORDS, (unsigned)TAGF_SD, (unsigned)TAGF_FLIGHT, (unsigned)TAGF_FRAME_US,
-             (unsigned)UWBF_DATA_LEN, (unsigned)UWBF_XCHG_LEN, (unsigned)TAGF_EARLY_REARM);
+             (unsigned)UWBF_DATA_LEN, (unsigned)UWBF_XCHG_LEN, (unsigned)TAGF_EARLY_REARM,
+             (unsigned)(TAGF_BENCH ? TAGF_BENCH_HEIGHT_MM : 0));
     test_run_info((unsigned char *)line);
 #if TAGF_SD
     {
@@ -1210,6 +1338,9 @@ int ds_twr_responder(void)
 #endif
 #if TAGF_FLIGHT
     flight_init(TAGF_ID, TAGF_FRAME_US);
+#if TAGF_BENCH
+    flight_bench(TAGF_BENCH_HEIGHT_MM);   /* 보드만 시험: 노트북 없이 앵커 좌표와 높이 (E bench 줄) */
+#endif
 #endif
 
     rx_on();
@@ -1243,7 +1374,7 @@ int ds_twr_responder(void)
         if (status & DWT_INT_RXFCG_BIT_MASK) {
             const uint16_t length = read_head(frame, &have);
             if (uwbf_decode_drone(frame, length, have, &packet, &sched)) {
-                on_drone_packet(&packet, &sched, length);
+                on_drone_packet(&packet, &sched, length, frame, have);
             } else if (uwbf_decode_poll(frame, length, &key, &info)) {
                 note_frame(info.frame, info.turn);
                 open_frame.u.f.seen |= (uint8_t)(1U << (key.anchor - 1));

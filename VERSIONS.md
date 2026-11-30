@@ -3,6 +3,22 @@
 기체에 코드를 올리거나 바꾸면 이 문서를 같이 고친다. 해시는 SHA-256이다.
 "미확인"은 아직 기체에서 직접 확인하지 않았다는 뜻이다.
 
+## 2026-11-29 밤 인계 상태 (인계 기록, 이 저장소에서 기체를 다시 확인하지 않음)
+
+`N6_UWB_handoff_20261130.zip`의 문서 기준이다. 아래 "한눈에 보기"와 부품별 상세는 그 전 기록이라 NUCLEO, 앵커, FC 파라미터는 이 절이 더 새 것이다. 자세한 내용은 `docs/handoff_20261130/README_먼저읽기.md`.
+
+| 기체 | NUCLEO (`tagf-v3.7b`) | 보드 ST-LINK SN | 올린 때 | FC 파라미터 변경 |
+| --- | --- | --- | --- | --- |
+| 1호기 | id0 `c4c39a74` | `002300413335511135383531` | 11-29 21:25 | `GUID_TIMEOUT 0.5` |
+| 2호기 | id1 `bb0bb22f` | `002A00483335511035383531` | 11-29 21:27 | `GUID_TIMEOUT 0.5`, `LOG_BACKEND_TYPE 0`(켜지 말 것), `EK3_SRC1_POSZ 2`, `AHRS_TRIM` 다시 맞춤 |
+| 3호기 | id2 `bca18848` | `002300233335511035383531` | 11-29 17:40 | `GUID_TIMEOUT 0.5` |
+| 4호기 | id3 `2a1c4357` | `0036004D3335510735383531` | 11-29 21:29 | `GUID_TIMEOUT 0.5`. 노트북에서 FC 방향 불통 (`docs/handoff_20261130/알려진_문제.md` 3) |
+| 5호기 | id4 `3cee3c77` | `001900333335511135383531` | 11-29 17:36 | `GUID_TIMEOUT 0.5` |
+| 6호기 | id5 `61124c24` | `004700233335511035383531` | 11-29 17:58 | `GUID_TIMEOUT 0.5` |
+
+- 앵커: `anchorf-v2e`. A1 `3de402a7`(K3, 안테나 지연 16371), A2 `c595302b`(16356), A3 `b511e1fb`(16385). hex SHA-256 앞 8자리.
+- XIAO: 인계 문서는 v3 사용 여부를 "확인 안 됨"으로 적었다. 아래 XIAO 절은 6대 모두 v3로 기록한다. 기체에서 다시 확인해야 한다.
+
 ## 한눈에 보기
 
 | 기체 | NUCLEO 브리지 | FC 펌웨어 / 파라미터 | XIAO BLE 릴레이 |
@@ -84,5 +100,9 @@
 - `firmware/uwb/n6_flight_tag/`: 팀 Dropbox `STM32_DWM3000_태그_펌웨어_실측실험_20261124.zip`의 `tag/`, `tools/`, `sdcheck/`(일부), 비행용 설명서를 가져와 `tag/fcl.c`에 `link_failsafe.h`를 붙였다. 빌드 결과물은 서명한 `-trusted.bin`만 넣었다.
 - `firmware/uwb/anchor_dwm3001_3to1/`: 팀 Dropbox `3001앵커_펌웨어_3to1_20261123.zip`에서 가져왔다. `backups/`(A1·A2 원래 플래시)와 `.elf`, `.map`은 빼고, 보드에 올린 `.hex`, `.bin`, `manifest.json`은 넣었다. `backups/`는 Dropbox zip에 있다.
 - `gcs/tools/diag/`, `gcs/tools/analysis/`: 이번 호버링 시험 중에 작성한 점검·로그 분석 스크립트다(옛 `tools/hover_test/`). Dropbox 자료가 아니다.
+
+- 2026-11-30 `N6_UWB_handoff_20261130.zip`(팀 Dropbox)에서 가져온 것: `firmware/uwb/n6_flight_tag/`(태그 `tagf-v3.7b` 소스, 빌드 스크립트, 서명한 이미지, `flash_tag.py`), `firmware/uwb/anchor_dwm3001_frame/`(앵커 `anchorf-v2e` 소스), `gcs/tools/n6_goto.py`·`n6_swarm.py`와 진단·분석 도구, `docs/handoff_20261130/`, `firmware/uwb/results/2026-11-29_room_anchors/`.
+- 가져오며 바꾼 것: 앵커 bin/hex/elf/map과 A1 `info.txt`는 빌드한 PC의 사용자 이름이 들어 있어 넣지 않았다. `n6_goto.py`의 `DEFAULT_ANCHORS`와 시험 2개의 PC 경로를 저장소 경로로 바꿨다. 시험 스크립트에 `__test__ = False`를 넣었다.
+- 가져오지 않은 것: 인계본의 `n6_fly.py`(저장소 판이 더 새것), 저장소에 이미 있는 같은 파일.
 
 시험 절차와 결과는 `docs/호버링_시험_절차.md`에 있다.

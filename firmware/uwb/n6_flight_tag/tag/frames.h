@@ -667,4 +667,241 @@ static inline bool uwbf_decode_drone(const uint8_t *head, uint16_t length, uint1
     return true;
 }
 
+/* ---- 3판 (tagf-v3.6, 2026-11-29): 방송 조각에 싣는 내 상태 (fcl.h 의 8) ----
+ * 방송 조각(UWBF_DATA, heartbeat 와 추가 슬롯 방송)의 [20..51] 에 보낸 기체의 상태 32바이트를 싣는다.
+ * 두 조각에 같은 것을 싣는다. [52..109] 는 빈 데이터 무늬 그대로. 받는 쪽은 앞 52바이트만 읽으므로(tag_f.c 의 HEAD_BYTES)
+ * 더 읽는 것이 없다. 아래 번호는 기록 안의 자리 (괄호 = 패킷 안의 자리)
+ *   0 (20) 0xA5   1 (21) 판 1   2 (22) 표시 UWBF_ST_*   3 (23) 점 이동 제어 상태 (0 꺼짐, 1 날기, 2 내려오기,
+ *                 v3.7b: 3 = 보드는 제어하지 않는데 시동 + 높이 0.2 m 넘음 (op 6 뒤, 조종기, FC 의 LAND 로 내려오는 중).
+ *                 표시 바이트 8비트를 다 써서 상태 칸에 싣는다. 받는 쪽 (v3.7b) 은 CONTROL, LANDING, 상태 3 가운데 하나면
+ *                 '날고 있음' 으로 본다. 높이 > 200 mm 는 [22] 에 UWBF_SX_AIR 가 없는 기록 (상태 3 을 모르는 v3.7 이전 보드)
+ *                 이고 RAW_UWB 가 아닐 때만 본다 (fcl.h 의 9. 보드만 시험의 높이는 잰 값이 아니라 정해 둔 안테나 높이)
+ *   4..17 (24..37) int16 7개, 리틀 엔디언, 넘치면 끝값: x, y (mm), vx, vy (mm/s), 목표 x, y (mm), 높이 (mm)
+ *   18..19 (38..39) 만든 때 (보낸 보드의 ms 아래 16비트)   20 (40) 그때 위치의 나이 ms (255 까지; 받는 쪽이 만든 때 -> 받은 때
+ *                   한 프레임을 더한다, fcl.h 의 8)
+ *   21 (41) 일련번호 (만들 때마다 1)
+ *   22 (42) v3.7b: 판 안 표시 UWBF_SX_* (v3.7 이전 보드는 0. v3.7 이전 받는 쪽은 보지 않는다, CRC 안이라 그대로 받음)
+ *   23..29 (43..49) 0 (받는 쪽은 보지 않는다)
+ *   30..31 (50..51) CRC-16/MCRF4XX (0..29, MAVLink 의 crc 와 같은 계산, 처음 0xFFFF, 끝 바이트 없음)
+ * 좌표는 앵커를 잰 지도 (upos.h, n6_goto 와 같음): 구역 가운데 (0,0), x 앞, y 오른쪽.
+ * 2판 펌웨어의 빈 데이터 무늬는 판 칸(1)에서 걸러진다 (무늬 [21] = [20] + 7 이라 0xA5 다음이 1 일 수 없다).
+ */
+enum {
+    UWBF_STATE_AT = UWBF_DATA_HEAD, UWBF_STATE_LEN = 32, UWBF_STATE_CRC_AT = 30,
+    UWBF_STATE_MAGIC = 0xA5, UWBF_STATE_VERSION = 1,
+    UWBF_ST_VALID = 0x01,     /* 앵커 지도 위의 위치가 있음 (v3.7): UWB 로 잡은 시작 자리 + FC 만이 아님 + FC 위치가 300 ms 안
+                               * (지도로 돌림, FUSED 같이), 또는 FC 없는 보드의 UWB 풀이 (RAW_UWB 같이). 없으면 위치·목표 0 */
+    UWBF_ST_FUSED = 0x02,     /* 지도가 UWB 로 맞춰짐 (시작 자리를 UWB 로 잡음). v3.7 은 VALID 이면 FUSED 또는 RAW_UWB 가 늘 같이.
+                               * 3판 v3.6 펌웨어는 FUSED 없는 VALID (FC 시작 자리 기준) 를 보낼 수 있다: 받는 쪽은 위치로 쓰지 않는다 */
+    UWBF_ST_CONTROL = 0x04,   /* 태그가 제어 중 (날기, 내려오기) */
+    UWBF_ST_UWB_BAD = 0x08,   /* UWB 보정이 멈춤 (스스로 멈춤 또는 노트북이 op 9 로 끔) */
+    UWBF_ST_UWB_STALE = 0x10, /* 정상 UWB 가 3 s 없음 */
+    UWBF_ST_LANDING = 0x20,   /* 보드가 LAND 를 냈다 (FC 가 GUIDED 를 벗어날 때까지) */
+    UWBF_ST_RAW_UWB = 0x40,   /* FC 없이 UWB 풀이 그대로 (속도 0). 지도 좌표와 같은 좌표 */
+    UWBF_ST_TTD = 0x80,       /* v3.7: TT-D-ERG 로 날고 있음 (목표 = TT-D-ERG 의 요청 목표 p^r) */
+    UWBF_STATE_OK = 0, UWBF_STATE_BAD_MAGIC = 1, UWBF_STATE_BAD_CRC = 2,   /* uwbf_state_check */
+    UWBF_SS_OFF = 0, UWBF_SS_FLY = 1, UWBF_SS_DESCEND = 2,   /* 상태 칸 (점 이동 제어 상태 그대로) */
+    UWBF_SS_AIR = 3,          /* v3.7b: 보드는 제어하지 않음 + 시동 + 높이 0.2 m 넘음 (위 [23]) */
+    UWBF_AIR_H_MM = 200,      /* v3.7b: 받는 쪽은 높이 칸이 이보다 크면 날고 있음으로 본다 ([22] 에 UWBF_SX_AIR 가 없고
+                               * RAW_UWB 가 아닌 기록만) */
+    UWBF_STATE_EXT_AT = 22,   /* v3.7b: 판 안 표시 칸 (위 [22]) */
+    UWBF_SX_AIR = 0x01,       /* v3.7b: 보낸 쪽이 '날고 있음' 을 CONTROL, LANDING, 상태 3 으로 다 알린다 (시동 + 0.2 m 넘음 =
+                               * 상태 3). 받는 쪽은 높이 칸으로 날고 있음을 보지 않는다 (시동 꺼진 바닥 기체의 거리 센서·EKF
+                               * 높이가 0.2 m 를 넘어도 날고 있음이 아님) */
+};
+
+struct uwbf_state {
+    uint8_t flags, state;
+    int16_t x, y, vx, vy, tx, ty, h;  /* mm, mm/s */
+    uint16_t stamp;                   /* 만든 때 ms & 0xFFFF */
+    uint8_t age, seq;                 /* 위치 나이 ms (255 = 그 이상 또는 없음), 일련번호 */
+    uint8_t ext;                      /* v3.7b: [22] 판 안 표시 UWBF_SX_* (v3.7 이전 보드는 0) */
+};
+
+/* CRC-16/MCRF4XX (= MAVLink 의 crc_accumulate 를 0xFFFF 부터) */
+static inline uint16_t uwbf_crc16(const uint8_t *data, unsigned length)
+{
+    uint16_t crc = 0xFFFF;
+    for (unsigned i = 0; i < length; ++i) {
+        uint8_t t = (uint8_t)(data[i] ^ (uint8_t)crc);
+        t = (uint8_t)(t ^ (t << 4));
+        crc = (uint16_t)((crc >> 8) ^ ((uint16_t)t << 8) ^ ((uint16_t)t << 3) ^ (t >> 4));
+    }
+    return crc;
+}
+
+/* out 은 UWBF_STATE_LEN 바이트 (방송 조각이면 frame + UWBF_STATE_AT) */
+static inline void uwbf_put_state(uint8_t *out, const struct uwbf_state *s)
+{
+    const int16_t v[7] = { s->x, s->y, s->vx, s->vy, s->tx, s->ty, s->h };
+    out[0] = UWBF_STATE_MAGIC;
+    out[1] = UWBF_STATE_VERSION;
+    out[2] = s->flags;
+    out[3] = s->state;
+    for (unsigned i = 0; i < 7U; ++i) {
+        uwb7_put16(out + 4 + 2 * i, (uint16_t)v[i]);
+    }
+    uwb7_put16(out + 18, s->stamp);
+    out[20] = s->age;
+    out[21] = s->seq;
+    out[UWBF_STATE_EXT_AT] = s->ext;
+    for (unsigned i = UWBF_STATE_EXT_AT + 1U; i < UWBF_STATE_CRC_AT; ++i) {
+        out[i] = 0;
+    }
+    uwb7_put16(out + UWBF_STATE_CRC_AT, uwbf_crc16(out, UWBF_STATE_CRC_AT));
+}
+
+/* UWBF_STATE_OK, 또는 무엇이 틀렸는지 (머리·판 / CRC) */
+static inline int uwbf_state_check(const uint8_t *in)
+{
+    if (in[0] != UWBF_STATE_MAGIC || in[1] != UWBF_STATE_VERSION) {
+        return UWBF_STATE_BAD_MAGIC;
+    }
+    return uwb7_get16(in + UWBF_STATE_CRC_AT) == uwbf_crc16(in, UWBF_STATE_CRC_AT) ? UWBF_STATE_OK : UWBF_STATE_BAD_CRC;
+}
+
+static inline bool uwbf_get_state(const uint8_t *in, struct uwbf_state *s)
+{
+    if (uwbf_state_check(in) != UWBF_STATE_OK) {
+        return false;
+    }
+    int16_t v[7];
+    for (unsigned i = 0; i < 7U; ++i) {
+        v[i] = (int16_t)uwb7_get16(in + 4 + 2 * i);
+    }
+    const struct uwbf_state q = { in[2], in[3], v[0], v[1], v[2], v[3], v[4], v[5], v[6], uwb7_get16(in + 18),
+                                  in[20], in[21], in[UWBF_STATE_EXT_AT] };
+    *s = q;
+    return true;
+}
+
+/* ---- 4판 (tagf-v3.7, 2026-11-29): 방송 둘째 조각(조각 1)에 싣는 TT-D-ERG 관 2 (fcl.h 의 9) ----
+ * 첫 조각(조각 0)의 [20..51] 은 3판 상태 그대로. 둘째 조각의 [20..51] 에 관 기록 32바이트를 싣는다.
+ * 보낼 관이 없으면 둘째 조각은 3판처럼 상태를 한 번 더 싣는다 (받는 쪽은 머리 0xA5 / 0xA6 으로 가린다).
+ *   0 (20) 0xA6   1 (21) 판 1   2..21 (22..41) float32 5개 리틀 엔디언: p0x, p0y, p1x, p1y, r (m, 지도 좌표)
+ *   22 (42) 일련번호   23 (43) 표시 UWBF_TB_*   24..25 (44..45) 만든 때 (보낸 보드의 ms 아래 16비트)
+ *   26..29 (46..49) 0   30..31 (50..51) CRC-16/MCRF4XX (0..29, 3판 상태와 같은 계산)
+ * 관 = 선분 p0-p1 둘레 반지름 r (TT-D-ERG 의 ttd_out.own 그대로). TT-D-ERG 를 안 돌리는 기체는 지금 자리에서
+ * 가는 곳까지의 선분 (점 이동 제어) 또는 점을 싣는다 (UWBF_TB_TTD 없음). 받는 쪽은 둘 다 피한다.
+ * 보낸 쪽은 둘째 조각을 보낼 때 [15..51] (37바이트: 조각 번호, 보낸 태그, 일련번호, 조각 수, 관) 를 한 번에 칩에 쓴다
+ * (uwbf_part1_patch). 2판 펌웨어의 빈 무늬는 머리 칸에서 걸러진다 ([20] = 20 x 7 + ... 가 0xA6 이어도 [21] 이 1 이 아님). */
+enum {
+    UWBF_TUBE_AT = UWBF_DATA_HEAD, UWBF_TUBE_LEN = 32, UWBF_TUBE_CRC_AT = 30,
+    UWBF_TUBE_MAGIC = 0xA6, UWBF_TUBE_VERSION = 1,
+    UWBF_TB_TTD = 0x01,       /* TT-D-ERG 가 만든 관 */
+    UWBF_TB_WAIT = 0x02,      /* op 13 으로 TT-D-ERG 시작을 기다리는 중 (점 이동 제어로 멈춰 있음) */
+    UWBF_TB_AIR = 0x04,       /* 날고 있음: v3.7 은 태그가 제어 중 (날기, 내려오기) 일 때만. v3.7b 는 제어 중, 보드가 LAND 를 냄,
+                               * 또는 시동 + 높이 0.2 m 넘음 (그때 반지름도 0.1 m) */
+    UWBF_TB_UWB_BAD = 0x08,   /* UWB 보정이 멈춤 (지도가 FC 만으로 감) */
+    UWBF_TB_LANDING = 0x10,   /* 보드가 LAND 를 냈다 */
+    UWBF_TB_STEP = 0x20,      /* op 12 계단 응답 시험 중 */
+    UWBF_TUBE_OK = 0, UWBF_TUBE_BAD_MAGIC = 1, UWBF_TUBE_BAD_CRC = 2, UWBF_TUBE_BAD_VALUE = 3,
+    UWBF_PART1_PATCH_AT = 15, UWBF_PART1_PATCH_LEN = UWBF_TUBE_AT + UWBF_TUBE_LEN - 15,
+    UWBF_RX_NONE = 0, UWBF_RX_STATE = 1, UWBF_RX_TUBE = 2,
+};
+
+struct uwbf_tube {
+    float p0x, p0y, p1x, p1y, r;      /* m */
+    uint8_t seq, flags;
+    uint16_t stamp;                   /* 만든 때 ms & 0xFFFF */
+};
+
+static inline uint32_t uwbf_float_bits(float f)
+{
+    union { float f; uint32_t u; } c;
+    c.f = f;
+    return c.u;
+}
+
+static inline float uwbf_bits_float(uint32_t u)
+{
+    union { float f; uint32_t u; } c;
+    c.u = u;
+    return c.f;
+}
+
+/* 숫자인가 (NaN, inf 가 아님): 지수 비트가 모두 1 이 아니면 */
+static inline bool uwbf_float_ok(float f)
+{
+    return ((uwbf_float_bits(f) >> 23) & 0xFFU) != 0xFFU;
+}
+
+/* out 은 UWBF_TUBE_LEN 바이트 */
+static inline void uwbf_put_tube(uint8_t *out, const struct uwbf_tube *t)
+{
+    const float v[5] = { t->p0x, t->p0y, t->p1x, t->p1y, t->r };
+    out[0] = UWBF_TUBE_MAGIC;
+    out[1] = UWBF_TUBE_VERSION;
+    for (unsigned i = 0; i < 5U; ++i) {
+        uwb3_put32(out + 2 + 4 * i, uwbf_float_bits(v[i]));
+    }
+    out[22] = t->seq;
+    out[23] = t->flags;
+    uwb7_put16(out + 24, t->stamp);
+    for (unsigned i = 26; i < UWBF_TUBE_CRC_AT; ++i) {
+        out[i] = 0;
+    }
+    uwb7_put16(out + UWBF_TUBE_CRC_AT, uwbf_crc16(out, UWBF_TUBE_CRC_AT));
+}
+
+/* UWBF_TUBE_OK, 또는 무엇이 틀렸는지. 값: 숫자, 좌표 |x| < 100 m, 0 <= r < 10 m */
+static inline int uwbf_tube_check(const uint8_t *in)
+{
+    if (in[0] != UWBF_TUBE_MAGIC || in[1] != UWBF_TUBE_VERSION) {
+        return UWBF_TUBE_BAD_MAGIC;
+    }
+    if (uwb7_get16(in + UWBF_TUBE_CRC_AT) != uwbf_crc16(in, UWBF_TUBE_CRC_AT)) {
+        return UWBF_TUBE_BAD_CRC;
+    }
+    for (unsigned i = 0; i < 5U; ++i) {
+        const float f = uwbf_bits_float(uwb3_get32(in + 2 + 4 * i));
+        if (!uwbf_float_ok(f) || (i < 4U ? !(f > -100.0f && f < 100.0f) : !(f >= 0.0f && f < 10.0f))) {
+            return UWBF_TUBE_BAD_VALUE;
+        }
+    }
+    return UWBF_TUBE_OK;
+}
+
+static inline bool uwbf_get_tube(const uint8_t *in, struct uwbf_tube *t)
+{
+    if (uwbf_tube_check(in) != UWBF_TUBE_OK) {
+        return false;
+    }
+    float v[5];
+    for (unsigned i = 0; i < 5U; ++i) {
+        v[i] = uwbf_bits_float(uwb3_get32(in + 2 + 4 * i));
+    }
+    const struct uwbf_tube q = { v[0], v[1], v[2], v[3], v[4], in[22], in[23], uwb7_get16(in + 24) };
+    *t = q;
+    return true;
+}
+
+/* 둘째 조각을 보낼 때 칩의 [15..51] 에 쓸 37바이트 (out). 첫 조각과 다른 것은 [15] 조각 번호 1 과 [20..51] 의 관뿐이다
+ * ([16..19] 보낸 태그, 일련번호, 조각 수는 uwbf_encode_data 가 쓴 것과 같은 값) */
+static inline void uwbf_part1_patch(uint8_t *out, uint8_t sender, uint16_t serial, const uint8_t *tube)
+{
+    out[0] = 1;
+    out[1] = sender;
+    out[2] = (uint8_t)serial;
+    out[3] = (uint8_t)(serial >> 8);
+    out[4] = UWBF_DATA_FRAGS;
+    for (unsigned i = 0; i < UWBF_TUBE_LEN; ++i) {
+        out[UWBF_TUBE_AT - UWBF_PART1_PATCH_AT + i] = tube[i];
+    }
+}
+
+/* 받은 방송 조각의 [20..51] 을 어느 칸에 옮길지: 조각 1 의 관 -> UWBF_RX_TUBE. 조각 0 -> UWBF_RX_STATE (빈 무늬·깨짐은
+ * fcl 이 버리고 센다, 3판과 같음). 조각 1 의 상태 (관이 없는 기체, 3판 펌웨어) -> UWBF_RX_STATE.
+ * 조각 1 의 그 밖 (빈 무늬) -> 옮기지 않음 (조각 0 의 멀쩡한 상태를 덮지 않게) */
+static inline int uwbf_rx_slot(uint8_t part, const uint8_t *rec)
+{
+    if (part == 1U && rec[0] == UWBF_TUBE_MAGIC) {
+        return UWBF_RX_TUBE;
+    }
+    if (part == 0U || rec[0] == UWBF_STATE_MAGIC) {
+        return UWBF_RX_STATE;
+    }
+    return UWBF_RX_NONE;
+}
+
 #endif

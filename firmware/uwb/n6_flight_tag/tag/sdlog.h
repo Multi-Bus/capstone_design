@@ -39,6 +39,9 @@ struct sdlog_stats {
     uint32_t queued;          /* 지금 쌓여 있는 섹터 수 */
 };
 
+/* 2026-11-27: 데이터 캐시를 켜기 전에 한 번 (main.c). 쓰기 버퍼만 MPU 로 캐시 안 되는 구역에 둔다 */
+void sdlog_cache_setup(void);
+
 /* 부팅 때 한 번. 카드를 켜고 파일을 찾는다(수백 ms 걸림). 기록할 수 있으면 1 */
 int sdlog_init(void);
 

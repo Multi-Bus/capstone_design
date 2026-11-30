@@ -38,7 +38,7 @@ static uint8_t fc_rx_data[FC_RX], fc_tx_data[FC_TX], ble_rx_data[BLE_RX], ble_tx
 static struct link fc = { .rx = { fc_rx_data, FC_RX, 0, 0 }, .tx = { fc_tx_data, FC_TX, 0, 0 } };
 static struct link ble = { .rx = { ble_rx_data, BLE_RX, 0, 0 }, .tx = { ble_tx_data, BLE_TX, 0, 0 } };
 static bool ready;
-static uint32_t last_tick_ms, last_stats_ms, last_frame;
+static uint32_t last_tick_ms, last_stats_ms, last_frame, frame_ms = 20;
 static char stats_line[120];
 static bool stats_pending;
 
@@ -140,6 +140,8 @@ void flight_init(uint8_t tag_id, uint32_t frame_us)
     RCC_PeriphCLKInitTypeDef clock = { 0 };
     GPIO_InitTypeDef pin = { 0 };
     fcl_init(tag_id, frame_us, &io);
+    fcl_set_orphan_land(true);   /* 비행 중 다시 켜졌으면 LAND (fcl.h 의 7) */
+    frame_ms = frame_us / 1000U;
 
     clock.PeriphClockSelection = RCC_PERIPHCLK_USART2;
     clock.Usart2ClockSelection = RCC_USART2CLKSOURCE_PCLK1;
@@ -214,6 +216,87 @@ void flight_control(uint32_t frame, const struct uwbf_control *ctl, bool log_ok)
     if (ready) {
         fcl_control(frame, ctl, log_ok, HAL_GetTick());
     }
+}
+
+void flight_uwb(uint32_t frame, const int32_t mm[3], uint8_t valid)
+{
+    if (ready) {
+        fcl_uwb_ranges(frame, mm, valid, HAL_GetTick());
+    }
+}
+
+/* 기체끼리 위치 나누기 (fcl.h 의 8). 받은 때 = 지금 - (지금 프레임 - 받은 프레임) x 프레임 길이
+ * (제어 계산을 거른 프레임이 있으면 그만큼 앞으로. 프레임 번호가 뒤로 갔거나 너무 멀면 지금) */
+void flight_neighbors(struct flight_nbr_in *in, unsigned count, uint32_t frame)
+{
+    const uint32_t now_ms = HAL_GetTick();
+    for (unsigned id = 0; id < count; ++id) {
+        if (!in[id].fresh) {
+            continue;
+        }
+        in[id].fresh = false;
+        const uint32_t late = frame - in[id].frame;
+        const uint32_t rx_ms = late <= 250U ? now_ms - late * frame_ms : now_ms;
+        if (ready) {
+            fcl_neighbor((uint8_t)id, in[id].rec, in[id].frame, rx_ms);
+        }
+    }
+}
+
+bool flight_state_record(uint8_t *out)
+{
+    if (!ready) {
+        return false;
+    }
+    fcl_state_record(out, HAL_GetTick());
+    return true;
+}
+
+/* TT-D-ERG 관 2 (fcl.h 의 9). 받은 때는 flight_neighbors 와 같은 셈 */
+void flight_tubes(struct flight_nbr_in *in, unsigned count, uint32_t frame)
+{
+    const uint32_t now_ms = HAL_GetTick();
+    for (unsigned id = 0; id < count; ++id) {
+        if (!in[id].fresh) {
+            continue;
+        }
+        in[id].fresh = false;
+        const uint32_t late = frame - in[id].frame;
+        const uint32_t rx_ms = late <= 250U ? now_ms - late * frame_ms : now_ms;
+        if (ready) {
+            fcl_tube((uint8_t)id, in[id].rec, in[id].frame, rx_ms);
+        }
+    }
+}
+
+/* 제어 계산 끝: 무선 구간에 쌓인 FC 바이트를 다 읽고 (가장 새 위치로) fcl_tick. TT-D-ERG 걸음은 fcl_control 이 맡겨 둔 것을
+ * 이 fcl_tick 에서 한다 (조용한 구간 맨 앞, 앵커 1 의 Poll 마다 한 번). 한 번에 FC_RX 의 1/4 까지 (보통 100~200 바이트) */
+void flight_after_control(void)
+{
+    if (!ready) {
+        return;
+    }
+    uint8_t chunk[CHUNK];
+    const uint32_t now_ms = HAL_GetTick();
+    for (unsigned k = 0; k < FC_RX / 4U / CHUNK; ++k) {
+        const unsigned n = link_receive(&fc, chunk, sizeof(chunk));
+        if (n == 0) {
+            break;
+        }
+        fcl_from_fc(chunk, n, now_ms);
+    }
+    last_tick_ms = now_ms;          /* 이 ms 의 fcl_tick 은 여기서 (flight_service 가 같은 ms 에 또 부르지 않게) */
+    fcl_tick(now_ms);
+}
+
+bool flight_tube_record(uint8_t *out)
+{
+    return ready && fcl_tube_record(out, HAL_GetTick());
+}
+
+void flight_bench(uint16_t height_mm)
+{
+    fcl_bench((float)height_mm * 0.001f);
 }
 
 unsigned flight_take_line(char *out, unsigned size)

@@ -1,0 +1,5 @@
+﻿# 2026-11-29 new room. Frame: A=(0,0), x forward (drone heading), y right, z up from floor (m). (x,y) least squares of 12 laser ranges at 1.0 m (A, B=2 m left, C=2 m right, D=2 m behind), z measured
+name,x_m,y_m,z_m
+A1,2.225,-4.754,2.45
+A2,-0.624,4.985,2.48
+A3,-4.083,-0.607,2.50

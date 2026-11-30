@@ -2,6 +2,14 @@
 
 NUCLEO-N657X0-Q(+ DWM3000EVB)에 올리는 비행용 펌웨어다. `n6_bridge`를 대신한다. 한 펌웨어로 `n6_fly.py` 호버(BLE 중계)와 UWB 측정, SD 카드 기록을 같이 한다.
 
+## tagf-v3.7b (2026-11-30 인계본 동기화)
+
+- `tag/`, `FSBL_main_v3.c`, `build/`, `images/`, `tools/flash_tag.py`는 `N6_UWB_handoff_20261130.zip`의 `tagf-v3.7b`다. 바뀐 것은 `docs/handoff_20261130/변경내역.md` 2장.
+- 보드 UWB 위치, 점 이동 제어, 기체끼리 위치·관 방송, TT-D-ERG가 들어 있다. 링크 끊김 규칙은 `tag/fcl.c` 안에 있고 LAND 명령을 먼저 보낸다. 그래서 `tag/link_failsafe.h`는 없앴다.
+- 빌드는 `build/BUILD_KO.txt`, 올리기는 `python tools/flash_tag.py images/drone<k>_ID<k-1> --sn <번호>` (담당자 승인 뒤).
+- 이 저장소에서는 PC 시험만 했다. 빌드하지 않았고, `images/`의 bin이 이 소스에서 나왔는지 확인하지 않았다.
+- 아래 절들은 이전 판 `tagf-v2-lfs`의 기록이다. `build/n6_flight_tagf_v2lfs_*`도 그 판이다.
+
 ## 출처와 바꾼 것
 
 - 바탕: 팀 Dropbox `STM32_DWM3000_태그_펌웨어_실측실험_20261124.zip`의 `tag/`(tagf v2, 비행용). 설명은 `README_FLIGHT_KO.md`, `README_FRAME_KO.md`(원본 그대로).

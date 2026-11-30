@@ -1,4 +1,4 @@
-"""비행 제어기 연결 모듈(tag/fcl.c)을 PC 에서 시험한다. 가짜 비행 제어기와 가짜 노트북은 pymavlink 로 만든다.
+﻿"""비행 제어기 연결 모듈(tag/fcl.c)을 PC 에서 시험한다. 가짜 비행 제어기와 가짜 노트북은 pymavlink 로 만든다.
 
     ../tools/.venv/bin/python tag/test_fcl.py        (이 저장소의 tools/.venv 에 pymavlink 가 있다)
 
@@ -6,8 +6,12 @@
 제대로 읽는지(속도, 기준, 무시 표시), 대본의 줄과 시각, 안전 규칙.
 확인할 수 없는 것: 실제 ArduCopter 가 이 명령에 어떻게 움직이는지, UART 인터럽트(flight.c), BLE 의 손실.
 """
+__test__ = False  # 스크립트로 실행한다. pytest 가 test_* 함수를 모으지 않게 한다.
+
 import ctypes
 import math
+import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -20,7 +24,6 @@ FRAME_US = 20000
 GUIDED, LAND, LOITER = 4, 9, 5
 RUN = 1
 FAILS = []
-__test__ = False  # 스크립트로 실행한다 (python tag/test_fcl.py). pytest 가 test_* 함수를 모으지 않게 한다.
 
 
 def check(name, got, want=True, tol=None):
@@ -31,10 +34,16 @@ def check(name, got, want=True, tol=None):
 
 
 def build():
-    out = Path(tempfile.mkdtemp(prefix="fcl_")) / "libfcl.so"
-    subprocess.run(["gcc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", f"-I{HERE}",
-                    "-o", str(out), str(HERE / "fcl.c"), str(HERE / "fcl_test_shim.c")], check=True)
+    """CC 환경 변수로 컴파일러를 바꿀 수 있다 (기본 gcc). Windows 에서는 .dll 을 만든다."""
+    out = Path(tempfile.mkdtemp(prefix="fcl_")) / ("fcl.dll" if sys.platform == "win32" else "libfcl.so")
+    cc = shlex.split(os.environ.get("CC", "gcc"), posix=sys.platform != "win32")
+    subprocess.run(cc + ["-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", f"-I{HERE}",
+                         "-o", str(out), str(HERE / "fcl.c"), str(HERE / "upos.c"), str(HERE / "ufuse.c"), str(HERE / "fcl_test_shim.c"),
+                         str(HERE / "ttderg.c")],   # v3.7: fcl.c 가 TT-D-ERG 를 부른다
+                   check=True)
     lib = ctypes.CDLL(str(out))
+    lib.fcl_uwb_ranges.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_int32), ctypes.c_uint8, ctypes.c_uint32]
+    lib.fcl_uwb_ranges.restype = None
     lib.fcl_script_velocity.argtypes = [ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint32, ctypes.c_uint32,
                                         ctypes.POINTER(ctypes.c_int16), ctypes.POINTER(ctypes.c_int16),
                                         ctypes.POINTER(ctypes.c_uint16)]
@@ -202,7 +211,8 @@ def test_requests(lib):
     lib.fcl_tick(b.now)
     to_fc, _ = b.take()
     req = {int(m.param1): m.param2 for m in to_fc if m.get_type() == "COMMAND_LONG" and m.command == 511}
-    check("HEARTBEAT 를 보면 위치(32)와 자세(30)의 간격을 요청", req, {32: 20000.0, 30: 100000.0})
+    check("HEARTBEAT 를 보면 위치(32), 자세(30), 거리 센서(132, n6_fly 와 같은 5 Hz)의 간격을 요청", req,
+          {32: 20000.0, 30: 100000.0, 132: 200000.0})
     check("보내는 쪽 번호 (sysid 251, compid 191)", {(m.get_srcSystem(), m.get_srcComponent()) for m in to_fc}, {(251, 191)})
     check("받는 쪽 번호 (비행 제어기 1/1)", {(m.target_system, m.target_component) for m in to_fc}, {(1, 1)})
     n = 0
@@ -210,6 +220,7 @@ def test_requests(lib):
         b.now += 20
         b.position()
         b.fc_send(mav.MAVLink_attitude_message(b.now, 0, 0, 0, 0, 0, 0))
+        b.fc_send(mav.MAVLink_distance_sensor_message(b.now, 1, 800, 130, 0, 0, 25, 0))
         if _ % 50 == 0:
             b.heartbeat()
         lib.fcl_tick(b.now)
@@ -222,6 +233,35 @@ def test_requests(lib):
         lib.fcl_tick(b.now)
         n += sum(1 for m in b.take()[0] if int(m.param1) == 32)
     check("위치가 4초 끊긴 동안 다시 요청한 횟수", n, 2, tol=1)
+
+    # n6_fly 가 연결하면서 위치를 5 Hz 로 바꾼 경우 (5호기 2026-11-25 SD 에서 C 줄이 50 -> 5 Hz): 다시 50 Hz 를 요청
+    b = Bench(lib)
+    b.heartbeat()
+    lib.fcl_tick(b.now)
+    b.take()
+    for i in range(150):                       # 3초 동안 50 Hz
+        b.now += 20
+        b.position()
+        if i % 50 == 0:
+            b.heartbeat()
+        lib.fcl_tick(b.now)
+        b.take()
+    switched, asked, to_ble = b.now, [], 0
+    for i in range(250):                       # 5초 동안 5 Hz (FC 가 따르지 않는 것으로: 계속 5 Hz)
+        b.now += 20
+        if i % 10 == 0:
+            b.position()
+        if i % 50 == 0:
+            b.heartbeat()
+        lib.fcl_tick(b.now)
+        to_fc, ble = b.take()
+        asked += [b.now - switched for m in to_fc
+                  if m.get_type() == "COMMAND_LONG" and m.command == 511 and int(m.param1) == 32]
+        to_ble += sum(1 for m in ble if m.get_type() == "LOCAL_POSITION_NED")
+    check("위치가 5 Hz 로 늦어지면 0.6~1초 안에 50 Hz(20000 us)를 다시 요청", 0 < asked[0] <= 1000 if asked else False, True)
+    check("  다시 요청은 2초에 한 번 이하", all(b_ - a_ > 2000 for a_, b_ in zip(asked, asked[1:])), True)
+    check("  사건 pos_slow", any(",pos_slow," in line for line in b.lines()), True)
+    check("  노트북 쪽으로는 그대로 5 Hz (5초에 25개)", to_ble, 25, tol=1)
 
 
 def test_script(lib):
@@ -402,7 +442,11 @@ def test_safety(lib):
 def test_script_table(lib):
     print("\n--- 6) 대본 표 (tools/script_table.py 와 같은 값인지)")
     sys.path.insert(0, str(HERE.parent / "tools"))
-    import script_table
+    try:
+        import script_table
+    except ImportError:
+        print("SKIP  tools/script_table.py 가 없음 (팀 저장소에서 돌리면 시험함)")
+        return
     bad = 0
     for script in (1, 2, 3, 4):
         for speed in (30, 50, 70, 100):
@@ -420,52 +464,355 @@ def test_script_table(lib):
     check("대본 4개 x 속도 4개: 파이썬 표와 펌웨어가 다른 곳", bad, 0)
 
 
-def test_linkfs(lib):
-    print("\n--- 7) 링크 끊김 강제 DISARM (n6_bridge link_failsafe.h 와 같은 조건)")
+class LinkBench(Bench):
+    """노트북 링크 끊김 시험용. 시각 t 는 시험을 시작한 때부터 ms. FC 와 노트북의 HEARTBEAT 는 1초마다."""
 
-    def play(mode, gcs_every_ms, seconds=20):
-        """노트북 HEARTBEAT 를 처음 한 번(gcs_every_ms=0) 또는 주기마다, FC HEARTBEAT 는 1초마다 보내며 100 ms 씩 돌린다.
-        돌려주는 것: (보낸 시각 ms(시작 기준), 메시지) 강제 DISARM 목록, 기록 줄"""
-        b = Bench(lib)
-        b.mode = mode
-        t0 = b.now
-        gcs = lambda: b.gcs_send(mav.MAVLink_heartbeat_message(mav.MAV_TYPE_GCS, mav.MAV_AUTOPILOT_INVALID, 0, 0, 0, 3))
-        gcs()
-        cuts = []
-        for step in range(seconds * 10 + 1):
-            b.now = t0 + step * 100
-            if gcs_every_ms and step and (step * 100) % gcs_every_ms == 0:
-                gcs()
-            if step % 10 == 0:
-                b.heartbeat()
-            lib.fcl_tick(b.now)
-            to_fc, _ = b.take()
-            cuts += [(b.now - t0, m) for m in to_fc
-                     if m.get_type() == "COMMAND_LONG" and m.command == mav.MAV_CMD_COMPONENT_ARM_DISARM]
-        return cuts, b.lines()
+    def __init__(self, lib):
+        super().__init__(lib)
+        self.other = mav.MAVLink(None, srcSystem=255, srcComponent=190)   # 노트북이 아닌 지상국 (QGC 기본 번호)
+        self.t0 = self.now
+        self.cmds = []                      # (t, 명령, param1, param2, 메시지): 보드가 FC 에 보낸 LAND(176), DISARM(400)
 
-    cuts, lines = play(LAND, 0)
-    check("LAND + 노트북 끊김: 첫 강제 DISARM 시각 ms (LAND 9초)", cuts[0][0] if cuts else -1, 9000)
-    m = cuts[0][1] if cuts else None
-    check("명령 값 param1=0, param2=21196, 대상 1/1, 보낸 쪽 250/191",
-          m is not None and (m.param1, m.param2, m.target_system, m.target_component,
-                             m.get_srcSystem(), m.get_srcComponent()) == (0, 21196, 1, 1, 250, 191))
-    check("되풀이 간격 1초 이상", all(b_[0] - a[0] >= 1000 for a, b_ in zip(cuts, cuts[1:])))
-    check("E,linkfs_cut 줄", any(",linkfs_cut,1,9" in line for line in lines))
-    cuts, _ = play(GUIDED, 0)
-    check("GUIDED + 노트북 끊김: 강제 DISARM 수", len(cuts), 0)
-    cuts, _ = play(LAND, 200)
-    check("LAND + 노트북 하트비트 계속: 강제 DISARM 수", len(cuts), 0)
+    def gcs_heartbeat(self, who):
+        msg = mav.MAVLink_heartbeat_message(mav.MAV_TYPE_GCS, mav.MAV_AUTOPILOT_INVALID, 0, 0, 0, 3)
+        data = bytearray(msg.pack(self.other if who == 255 else self.gcs))
+        if who == "bad":
+            data[-1] ^= 0xFF                # CRC 가 틀린 것
+        self.lib.fcl_from_ble(bytes(data), len(data), self.now)
+
+    def run_ms(self, ms, gcs=lambda t: 250, fc_land_at=None, fc_disarm_at=None, range_mm=None, obey=True):
+        """gcs(t): 그 초에 보낼 노트북 HEARTBEAT (250, 255, "bad", None = 안 보냄).
+        fc_land_at: FC 가 스스로 LAND 로 가는 때 (GCS 페일세이프 흉내). fc_disarm_at: FC 가 스스로 시동을 끄는 때 (착지 감지).
+        range_mm(t): 200 ms 마다의 거리 센서 값 (None = 안 보냄). obey: FC 가 보드의 LAND, DISARM 명령을 따른다."""
+        for _ in range(ms // 20):
+            self.now += 20
+            t = self.now - self.t0
+            if t % 1000 == 0:
+                who = gcs(t)
+                if who is not None:
+                    self.gcs_heartbeat(who)
+                if fc_land_at is not None and t >= fc_land_at and self.armed:
+                    self.mode = LAND
+                if fc_disarm_at is not None and t >= fc_disarm_at:
+                    self.armed = False
+                self.heartbeat()
+            if range_mm is not None and t % 200 == 0 and range_mm(t) is not None:
+                self.fc_send(mav.MAVLink_distance_sensor_message(self.now, 1, 800, range_mm(t) // 10, 0, 0, 25, 0))
+            self.lib.fcl_tick(self.now)
+            to_fc, _ = self.take()
+            self.drain()
+            for m in to_fc:
+                if m.get_type() == "COMMAND_LONG" and m.command in (176, 400):
+                    self.cmds.append((t, m.command, m.param1, m.param2, m))
+                    if obey and m.command == 176 and int(m.param2) == LAND:
+                        self.mode = LAND        # 보드는 다음 HEARTBEAT 에서 안다
+                    if obey and m.command == 400 and m.param1 == 0:
+                        self.armed = False
+
+    def times(self, command):
+        return [c[0] for c in self.cmds if c[1] == command]
+
+    def events(self):
+        return [line.split(",")[2] for line in self.lines() if line.startswith("E,")]
+
+
+def test_gcs_link(lib):
+    print("\n--- 7) 노트북 링크 끊김: 먼저 착륙, 그다음 시동 끔 (팀 link_failsafe.h 새 판의 규칙 + 2가지)")
+    lost_at = 5000                              # 마지막 노트북 HEARTBEAT 의 시각
+    alive = lambda t: 250 if t <= lost_at else None
+
+    b = LinkBench(lib)
+    b.mode = LAND
+    b.run_ms(40000, gcs=lambda t: None)
+    check("노트북을 한 번도 못 봤으면 LAND 40초에도 아무 명령 없음", b.cmds, [])
+
+    b = LinkBench(lib)
+    b.armed = False
+    b.run_ms(30000, gcs=alive)
+    check("시동이 꺼져 있으면 끊겨도 아무 명령 없음", b.cmds, [])
+
+    # FC 의 GCS 페일세이프가 빠진 기체: 보드가 먼저 LAND 를 보낸다
+    b = LinkBench(lib)
+    b.run_ms(30000, gcs=alive)
+    lands, disarms = b.times(176), b.times(400)
+    check("FC 가 LAND 로 안 가면 끊긴 뒤 5초에 보드가 LAND 모드 명령", lands[:1], [lost_at + 5000])
+    check("  FC 가 LAND 로 바뀐 뒤로는 LAND 를 더 보내지 않음", len(lands), 1)
+    check("  시동 끔은 FC 가 LAND 를 보고한 때(t 11000)부터 9초 뒤", disarms[:1], [11000 + 9000])
+    check("  FC 가 시동을 끈 뒤로는 더 보내지 않음", len(disarms), 1)
+    m = next(c[4] for c in b.cmds if c[1] == 400)
+    check("  DISARM 명령: param1 0, param2 21196 (강제), 받는 쪽 1/1, 보내는 쪽 251/191",
+          (m.param1, m.param2, m.target_system, m.target_component, m.get_srcSystem(), m.get_srcComponent()),
+          (0.0, 21196.0, 1, 1, 251, 191))
+    m = next(c[4] for c in b.cmds if c[1] == 176)
+    check("  LAND 명령: DO_SET_MODE (1, 9)", (m.param1, m.param2), (1.0, 9.0))
+    check("  사건 gcs_lost, gcs_land, gcs_disarm", [e for e in b.events() if e.startswith("gcs_")],
+          ["gcs_lost", "gcs_land", "gcs_disarm"])
+
+    # 보통의 경우: FC 가 3초 뒤 스스로 LAND (FS_GCS_ENABLE 5)
+    b = LinkBench(lib)
+    b.run_ms(30000, gcs=alive, fc_land_at=lost_at + 3000)
+    check("FC 가 스스로 LAND 로 가면 보드는 LAND 를 보내지 않음", b.times(176), [])
+    check("  시동 끔은 끊긴 때가 아니라 LAND 가 시작된 때부터 9초 뒤", b.times(400)[:1], [lost_at + 3000 + 9000])
+    check("  그 전(LAND 9초 안)에는 시동을 끄지 않음", [t for t in b.times(400) if t < lost_at + 3000 + 9000], [])
+
+    b = LinkBench(lib)
+    b.run_ms(30000, gcs=alive, fc_land_at=lost_at + 3000, fc_disarm_at=lost_at + 3000 + 4000)
+    check("FC 가 착지해서 스스로 시동을 끄면 보드는 아무것도 보내지 않음", b.cmds, [])
+
+    b = LinkBench(lib)
+    b.run_ms(30000, gcs=lambda t: 250 if t <= lost_at or t >= 14000 else None, fc_land_at=lost_at + 3000)
+    check("LAND 9초가 되기 전에 링크가 돌아오면 시동을 끄지 않음", b.times(400), [])
+    check("  사건 gcs_back", "gcs_back" in b.events(), True)
+
+    b = LinkBench(lib)
+    b.run_ms(25000, gcs=alive, fc_land_at=lost_at + 3000, obey=False)
+    t = b.times(400)
+    check("FC 가 안 따르면 시동 끔을 1초마다 다시 보냄", (t[0], sorted({b_ - a_ for a_, b_ in zip(t, t[1:])})),
+          (lost_at + 3000 + 9000, [1000]))
+
+    b = LinkBench(lib)
+    b.run_ms(30000, gcs=alive, obey=False)
+    check("LAND 가 아닌 모드에서는 LAND 만 1초마다 보내고 시동은 끄지 않음",
+          (b.times(400), sorted({b_ - a_ for a_, b_ in zip(b.times(176), b.times(176)[1:])})), ([], [1000]))
+
+    b = LinkBench(lib)
+    b.run_ms(30000, gcs=lambda t: 250 if t <= lost_at else 255, fc_land_at=lost_at + 3000)
+    check("다른 지상국(sysid 255)의 HEARTBEAT 는 노트북 링크로 치지 않음", b.times(400)[:1], [lost_at + 3000 + 9000])
+
+    b = LinkBench(lib)
+    b.run_ms(30000, gcs=lambda t: 250 if t <= lost_at else "bad", fc_land_at=lost_at + 3000)
+    check("CRC 가 틀린 노트북 HEARTBEAT 는 치지 않음", b.times(400)[:1], [lost_at + 3000 + 9000])
+
+    # 거리 센서: tagf-v3.1 부터 팀 규칙 그대로 (값과 상관없이 LAND 9 s). 값은 gcs_disarm 줄에 기록만
+    land = lost_at + 3000
+    b = LinkBench(lib)
+    b.run_ms(30000, gcs=alive, fc_land_at=land, range_mm=lambda t: 800)
+    check("거리 센서가 0.8 m 라고 해도 LAND 9초에 끔 (팀 규칙, 11-25 사고 뒤 바꿈)", b.times(400)[:1], [land + 9000])
+    disarm = [line.split(",") for line in b.lines() if ",gcs_disarm," in line]
+    check("  gcs_disarm 줄: a = LAND ms, b = 거리 mm", (int(disarm[0][3]), int(disarm[0][4])), (9000, 800))
+    b = LinkBench(lib)
+    b.run_ms(30000, gcs=alive, fc_land_at=land, range_mm=lambda t: 800 if t < land + 2000 else None)
+    disarm = [line.split(",") for line in b.lines() if ",gcs_disarm," in line]
+    check("거리 센서 값이 끊겨도 LAND 9초에 끔, 줄의 b = -1", (b.times(400)[:1], int(disarm[0][4])), ([land + 9000], -1))
+    b = LinkBench(lib)
+    b.run_ms(30000, gcs=alive, fc_land_at=land, range_mm=lambda t: 20)
+    check("거리 센서가 땅(2 cm)이어도 LAND 9초에 끔", b.times(400)[:1], [land + 9000])
+
+
+def changes_of(v):
+    return [(f, vx, vy) for i, (f, vx, vy) in enumerate(v) if i == 0 or (vx, vy) != v[i - 1][1:]]
+
+
+def test_new_scripts(lib):
+    print("\n--- 8) 대본 5 (십자 ±0.5 m), 대본 6 (네모 2 m, 기체마다 출발 모서리가 다름)")
+    move = math.ceil(50 / 30 * 50)              # 0.5 m 를 0.3 m/s 로: 84 프레임
+    hold = 150                                  # 3 s
+    b = Bench(lib)
+    b.heartbeat()
+    b.run(1400, 1499, script=5)
+    v = velocities(b.run(1500, 1500 + 8 * (move + hold) + 50, script=5))
+    want, at = [], 1500
+    for _ in range(2):
+        for vx, vy in ((0.3, 0.0), (0.0, 0.0), (-0.3, 0.0), (0.0, 0.0), (0.0, -0.3), (0.0, 0.0), (0.0, 0.3), (0.0, 0.0)):
+            if not want or (vx, vy) != want[-1][1:]:
+                want.append((at, vx, vy))
+            at += move if (vx, vy) != (0.0, 0.0) else hold
+    check("대본 5: 앞, 원점, 왼쪽, 원점 (3 s 씩 멈춤) 두 번, 바뀌는 프레임과 값", changes_of(v)[:len(want)], want)
+    check("  대본 5 가 끝나는 프레임 (약 37 s)", [f for f, _, _ in v if f >= at][:1], [at])
+    check("  대본 5 가 가는 가장 먼 거리 0.5 m (구역 2.0 m)", lib.fcl_script_extent_cm(5), 50)
+
+    side = math.ceil(200 / 30 * 50)             # 2 m: 334 프레임
+    corner = 100                                # 2 s
+
+    def square(tag, mover):
+        b = Bench(lib, tag=tag)
+        b.heartbeat()
+        b.run(1400, 1499, script=6, mover=mover)
+        return velocities(b.run(1500, 1500 + 4 * (side + corner) + 50, script=6, mover=mover))
+
+    legs = [(0.3, 0.0), (0.0, 0.3), (-0.3, 0.0), (0.0, -0.3)]    # 앞, 오른쪽, 뒤, 왼쪽 (위에서 보면 시계 방향)
+    for tag, mover, first in ((0, 2, 0), (1, 2, 2), (0, 255, 0), (1, 255, 1), (2, 255, 2), (3, 255, 3)):
+        moves = [x[1:] for x in changes_of(square(tag, mover)) if x[1:] != (0.0, 0.0)]
+        check(f"대본 6, 태그 {tag}, 간격 {1 if mover == 255 else mover}: 변 순서 (출발 모서리 {first})",
+              moves, [legs[(first + i) % 4] for i in range(4)])
+    for tag, mover in ((2, 2), (5, 2), (4, 255), (5, 255)):
+        check(f"대본 6, 태그 {tag}, 간격 {1 if mover == 255 else mover}: 모서리가 모자라면 제자리 (속도 0 만)",
+              {x[1:] for x in square(tag, mover)}, {(0.0, 0.0)})
+    v0, v1 = square(0, 2), square(1, 2)
+    check("대본 6: 두 기체가 같은 프레임에 변을 바꾸고 같은 프레임에 끝남", ([f for f, *_ in changes_of(v0)],
+          max(f for f, *_ in v0)), ([f for f, *_ in changes_of(v1)], max(f for f, *_ in v1)))
+    check("  대본 6 이 가는 가장 먼 거리 2 m (구역 3.5 m)", lib.fcl_script_extent_cm(6), 200)
+    b = Bench(lib)
+    b.heartbeat()
+    check("대본 4 이하에서 '움직일 태그' 칸은 전과 같은 뜻 (1번만 움직일 때 0번은 제자리)",
+          {x[1:] for x in velocities(b.run(1500, 1600, script=2, mover=1))}, {(0.0, 0.0)})
+
+
+ANCHORS_1128 = {1: (4.954, -0.202, 2.58), 2: (-0.619, 2.895, 2.38), 3: (-2.219, -3.443, 2.38)}   # 2026-11-28 잰 자리
+
+
+def uwb_mm(p, h, bias=0.0, anchors=ANCHORS_1128):
+    return [int(round(1000 * (math.dist((p[0], p[1], h), anchors[k]) - bias))) for k in (1, 2, 3)]
+
+
+def test_uwb(lib):
+    print("\n--- 8) UWB 위치 (tagf-v3.3)")
+    import random
+    random.seed(7)
+    b = Bench(lib)
+
+    def feed_fc(range_cm=100):
+        """FC 값: 위치(북 1.5, 동 -0.7, 높이 1.0), 거리 센서 range_cm (None 이면 안 보냄)"""
+        b.fc_send(mav.MAVLink_local_position_ned_message(b.now, 1.5, -0.7, -1.0, 0, 0, 0))
+        if range_cm is not None:
+            b.fc_send(mav.MAVLink_distance_sensor_message(b.now, 1, 800, range_cm, 0, 0, 25, 0))
+
+    def ranges(frame, mm, valid=7, fresh=True):
+        if fresh:
+            feed_fc()
+        arr = (ctypes.c_int32 * 3)(*mm)
+        lib.fcl_uwb_ranges(frame, arr, valid, b.now)
+        to_fc, to_gcs = b.take()
+        b.drain()
+        return to_fc, [m for m in to_gcs if m.get_type() == "DEBUG_FLOAT_ARRAY"]
+
+    def config(which, a=0.0, c=0.0, d=0.0, target=251):
+        return b.gcs_send(mav.MAVLink_command_long_message(target, 191, 31010, 0, which, a, c, d, 0, 0, 0))
+
+    # 좌표 받기 전
+    b.take()
+    to_fc, out = ranges(6, [3000, 3000, 3000])
+    check("좌표 전: 상태 1(없음)을 노트북에 알림", [int(m.data[7]) % 16 for m in out], [1])
+    check("좌표 전: 비행 제어기로는 아무것도 안 감", to_fc, [])
+    check("좌표 전: Q 줄 없음", [x for x in b.lines() if x.startswith("Q,")], [])
+    b.now += 300
+    _, out = ranges(12, [3000, 3000, 3000])
+    check("좌표 전: '없음'은 1 s 에 한 번만", len(out), 0)
+
+    # 설정 명령: 보드가 받고 비행 제어기로는 넘기지 않음
+    b.to_fc_raw = b""
+    for k, (x, y, z) in ANCHORS_1128.items():
+        config(k, x, y, z)
+    config(0, 0.10, 0.0)
+    bad = config(2, 1.0, 1.0, -5.0)
+    _, gcs = b.take()
+    acks = [(m.command, m.result, m.result_param2, m.target_system, m.get_srcSystem()) for m in gcs
+            if m.get_type() == "COMMAND_ACK"]
+    check("설정 5개에 답 5개 (앵커 1~3, 안테나 높이 = ACCEPTED, 높이 음수 = DENIED)", acks,
+          [(31010, 0, 1, 250, 251), (31010, 0, 2, 250, 251), (31010, 0, 3, 250, 251), (31010, 0, 0, 250, 251),
+           (31010, 2, 2, 250, 251)])
+    check("설정 명령은 비행 제어기로 넘기지 않음", b.to_fc_raw, b"")
+    check("E 줄 uwb_cfg 4개 + uwb_cfg_bad 1개", sorted(x.split(",")[2] for x in b.lines() if x.startswith("E,")),
+          ["uwb_cfg"] * 4 + ["uwb_cfg_bad"])
+    other = config(1, 1, 2, 3, target=1)                      # 같은 명령 번호라도 FC 에 보낸 것은 그대로
+    fc_cmd = b.gcs_send(mav.MAVLink_command_long_message(1, 1, mav.MAV_CMD_DO_SET_MODE, 0, 1, LAND, 0, 0, 0, 0, 0))
+    b.take()
+    check("다른 시스템에 보낸 명령은 바이트 그대로 넘김", b.to_fc_raw, other + fc_cmd)
+    del bad
+
+    # FC 값: 위치(북 1.5, 동 -0.7, 높이 1.0), 거리 센서 1.00 m
+    b.heartbeat()
+    b.take()
+    b.lines()
+    truth, h = (0.8, -0.6), 1.10
+    b.now += 300
+    _, out = ranges(600, uwb_mm(truth, h))
+    m = out[0] if out else None
+    check("노트북으로 DEBUG_FLOAT_ARRAY 하나 (이름 UWBPOS, 태그 번호 0)",
+          (len(out), m.name.rstrip("\x00") if m else None, m.array_id if m else None), (1, "UWBPOS", 0))
+    if m:
+        check("  x, y 가 맞음 (mm)", round(1000 * math.dist((m.data[0], m.data[1]), truth)), 0, tol=2)
+        check("  잔차 2 mm 아래", m.data[2] < 0.002, True)
+        check("  같은 때의 FC 위치 (1.5, -0.7)", (round(m.data[3], 3), round(m.data[4], 3)), (1.5, -0.7))
+        check("  안테나 높이 = 거리 센서 1.00 + 0.10", round(m.data[6], 3), 1.1)
+        check("  상태 0, 쓴 앵커 7", int(m.data[7]), 0 + 16 * 7)
+        check("  time_usec = 프레임 x 20 ms", m.time_usec, 600 * 20000)
+    q = [x for x in b.lines() if x.startswith("Q,")]
+    check("Q 줄 하나: 프레임, x, y, 잔차, 앵커, 상태, 높이, FC x, y",
+          [p.split(",")[:10] for p in q], [["Q", "600", "800", "-600", q[0].split(",")[4] if q else "", "7", "0", "1100",
+                                            "1500", "-700"]])
+    b.now += 120
+    _, out = ranges(606, uwb_mm(truth, h))
+    check("200 ms 안에는 노트북으로 다시 안 보냄 (Q 줄은 남김)",
+          (len(out), len([x for x in b.lines() if x.startswith("Q,")])), (0, 1))
+
+    # 이상한 거리 하나 (+1 m): 앵커가 셋뿐이라 잔차로는 잘 안 잡힌다 (여분 측정이 하나). 대신 위치가 크게 튀므로
+    # 노트북이 FC 이동량으로 예상한 자리와 비교해 버린다 (n6_goto). 여기서는 "튄다"는 것만 확인
+    b.now += 120
+    mm = uwb_mm(truth, h)
+    mm[1] += 1000
+    _, out = ranges(612, mm)
+    jump = [math.dist((x.data[0], x.data[1]), truth) for x in out]
+    check("거리 하나가 1 m 틀리면 위치가 30 cm 넘게 튐 (노트북의 30 cm 기준에 걸림)", [j > 0.30 for j in jump], [True])
+    b.now += 250
+    _, out = ranges(618, uwb_mm(truth, h), valid=0b101)
+    q = [x for x in b.lines() if x.startswith("Q,")]
+    check("거리가 둘뿐이면 상태 2, 쓴 앵커 5", ([int(x.data[7]) for x in out], q[-1].split(",")[5:7] if q else None),
+          ([2 + 16 * 5], ["5", "2"]))
+
+    # 구역 전체 (4 x 5 m, 0.25 m 간격): 처음 값 없이(2 s 넘게 비움) 풀어도 모두 1 mm 안
+    worst, bad_status = 0.0, 0
+    for i, x in enumerate([v / 4 for v in range(-10, 11)]):
+        for y in [v / 4 for v in range(-8, 9)]:
+            b.now += 2500
+            feed_fc()
+            arr = (ctypes.c_int32 * 3)(*uwb_mm((x, y), h))
+            lib.fcl_uwb_ranges(700 + i, arr, 7, b.now)
+            _, out = b.take()
+            for msg in out:
+                if msg.get_type() == "DEBUG_FLOAT_ARRAY":
+                    worst = max(worst, math.dist((msg.data[0], msg.data[1]), (x, y)))
+                    bad_status += int(msg.data[7]) % 16 != 0
+            b.lines()
+    check("구역 전체 21 x 17 점: 상태 모두 0", bad_status, 0)
+    check("구역 전체: 가장 큰 오차 mm", round(1000 * worst, 2), 0.0, tol=1.0)
+
+    # 잡음 3 cm (11-26 정지 정밀도 수준): 오차와 잔차가 그 정도
+    errs, ress = [], []
+    for k in range(200):
+        b.now += 250
+        mm = [v + int(random.gauss(0, 30)) for v in uwb_mm(truth, h)]
+        _, out = ranges(800 + 6 * k, mm)
+        for msg in out:
+            if int(msg.data[7]) % 16 == 0:
+                errs.append(math.dist((msg.data[0], msg.data[1]), truth))
+                ress.append(msg.data[2])
+    errs.sort()
+    ress.sort()
+    check("잡음 3 cm: 200번 모두 받아들임", len(errs), 200)
+    check("잡음 3 cm: 위치 오차 중간값 < 6 cm", errs[len(errs) // 2] < 0.06, True)
+    check("잡음 3 cm: 잔차 90% < 30 cm (버리는 기준)", ress[int(0.9 * len(ress))] < 0.30, True)
+
+    # 거리 센서가 없으면 FC 높이 (LPN z = -1.0) + 0.10
+    b.now += 3000                                           # 거리 센서 값이 1 s 넘게 묵음
+    feed_fc(range_cm=None)
+    b.take()
+    _, out = ranges(2000, uwb_mm(truth, h), fresh=False)
+    check("거리 센서 없으면 높이 = FC 높이 1.0 + 0.10", [round(x.data[6], 3) for x in out], [1.1])
+    # 둘 다 없으면 바닥 (안테나 높이만): 높이가 틀리면 잔차가 커져 버려진다
+    b.now += 3000
+    _, out = ranges(2006, uwb_mm(truth, h), fresh=False)
+    check("FC 값이 다 묵으면 높이 0.10 (바닥으로 봄), 1.1 m 에서 잰 거리는 잔차로 버림",
+          [(round(x.data[6], 3), int(x.data[7]) % 16) for x in out], [(0.1, 4)])
+
+    # 보드를 다시 켜면 좌표가 지워짐 (노트북이 다시 보내야 함)
+    b = Bench(lib)
+    b.take()
+    _, out = ranges(6, uwb_mm(truth, h))
+    check("다시 켜면 상태 1(없음)", [int(x.data[7]) % 16 for x in out], [1])
 
 
 def main():
     lib = build()
+    lib.fcl_script_extent_cm.restype = ctypes.c_uint32
     test_relay(lib)
     test_requests(lib)
     test_script(lib)
     test_safety(lib)
     test_script_table(lib)
-    test_linkfs(lib)
+    test_gcs_link(lib)
+    test_new_scripts(lib)
+    test_uwb(lib)
     print(f"\n{'모두 통과' if not FAILS else '실패 ' + str(len(FAILS)) + '개: ' + ', '.join(FAILS)}")
     sys.exit(1 if FAILS else 0)
 
