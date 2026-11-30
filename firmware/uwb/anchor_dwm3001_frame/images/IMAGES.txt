@@ -1,0 +1,27 @@
+앵커 펌웨어 anchorf-v2e: 지금 천장 앵커 3개에 들어 있는 판 (2026-11-29 기준)
+
+폴더        앵커  J-Link 번호  안테나 지연  hex SHA-256 앞 8자리  bin SHA-256 앞 8자리  빌드 시각
+A1_run_K3   A1    760226397    16371        3de402a7              45968ce4              2026-11-28 16:22
+A2_v2e      A2    760226502    16356        c595302b              311abf45              2026-11-26 20:10
+A3_v2e      A3    760226407    16385        b511e1fb              a55e501f              2026-11-26 20:10
+
+어떻게 확인했나
+- 세 이미지 모두 부팅 줄 글자 "fw=anchorf-v2e" 가 이미지 안에 들어 있습니다.
+- 안테나 지연은 manifest.json 의 값과, 코드(dwt_settxantennadelay 에 넘기는 상수)를 풀어 본 값이 같습니다.
+- 여기 bin/hex 는 ..\src_anchorf_v4\build\f\<판>\ 의 빌드 결과와 바이트가 같습니다 (A1 = A1_k3_run, A2 = A2, A3 = A3).
+- A1_run_K3: 대본 없음, 실험 차례 없음, 처음부터 끝까지 추가 슬롯 3 (K3). 2026-11-28 에 올리고 확인했습니다.
+- A2_v2e, A3_v2e: 2026-11-26 20:46~20:48 에 올린 판입니다 (올리기 직전에 읽어 둔 옛 판은 anchorf-v2 였음).
+  천장에 있어서 올린 뒤에 다시 읽어 보지는 못했습니다. 대신 11-28 에 A1 을 다시 올린 뒤에도 A2·A3 신호가
+  제자리에 99 %/100 % 왔습니다. A1 을 다시 켰을 때 번호를 스스로 맞추는 것은 v2e 에만 있는 기능입니다.
+
+올리기 (앵커의 J9 USB 를 PC 에 꽂고, 01_anchor 폴더에서)
+  python flash_tools\flash_anchor.py --list
+  python flash_tools\flash_anchor.py images\A2_v2e --serial 760226502 --dry-run
+  python flash_tools\flash_anchor.py images\A2_v2e --serial 760226502
+  python flash_tools\flash_anchor.py images\A3_v2e --serial 760226407
+  python flash_tools\flash_anchor.py images\A1_run_K3 --serial 760226397
+- hex 가 manifest 의 SHA-256 과 다르거나, J-Link 번호가 그 앵커 것이 아니면 쓰지 않고 멈춥니다.
+- J-Link 는 경로에 한글이 있으면 실패합니다. 이 묶음은 영문 폴더에 풀어 쓰세요 (예: C:\n6\handoff).
+- A1 을 다시 켠 뒤에는 태그 SD 에 앵커 2, 3 거리 줄이 나오는지 봅니다. 안 나오면 A2·A3 전원을 껐다 켭니다.
+- A1 재시작만: python flash_tools\reset_anchor.py --serial 760226397
+- A1 기록 남기기 (pyserial 필요): python flash_tools\log_anchor.py --list, 그다음 --port COMx --out <파일>
