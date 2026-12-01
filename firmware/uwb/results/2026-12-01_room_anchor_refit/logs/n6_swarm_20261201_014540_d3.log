@@ -1,0 +1,25 @@
+2026-12-01 01:45:43.859 BLE: 'N6-DRONE-3' 찾는 중...
+2026-12-01 01:45:43.960 BLE: DF:71:9D:E2:BA:02 에 연결 중...
+2026-12-01 01:45:46.547 BLE 연결됨 (DF:71:9D:E2:BA:02, 조각 244 B, write-without-response)
+2026-12-01 01:45:46.653 자세 기록: C:\bench\swarm_main\logs\n6_swarm_20261201_014540_d3_att.csv
+2026-12-01 01:45:46.654 FC 설정: 기본 스트림 끄기 → 필요한 메시지 간격 설정 → EKF 원점
+2026-12-01 01:45:46.756 [FC WARNING] GCS Failsafe Cleared
+2026-12-01 01:45:46.950 [ACK] SET_MESSAGE_INTERVAL → ACCEPTED
+2026-12-01 01:45:46.951 노트북→FC 방향 확인됨 (COMMAND_ACK 수신)
+2026-12-01 01:45:47.370 FC HEARTBEAT 수신: 모드 LAND, 시동 OFF
+2026-12-01 01:45:49.757 [ACK] SET_MESSAGE_INTERVAL → ACCEPTED
+2026-12-01 01:45:51.137 [ACK] SET_MESSAGE_INTERVAL → ACCEPTED
+2026-12-01 01:45:52.337 [ACK] SET_MESSAGE_INTERVAL → ACCEPTED
+2026-12-01 01:45:52.996 [ACK] SET_MESSAGE_INTERVAL → ACCEPTED
+2026-12-01 01:45:54.318 [ACK] SET_MESSAGE_INTERVAL → ACCEPTED
+2026-12-01 01:45:56.494 페일세이프 파라미터 OK (지상국 sysid 250, FS_GCS_ENABLE 5, FS_GCS_TIMEOUT 3 s)
+2026-12-01 01:46:12.891 태그가 UWB 설정에 답이 없음 — 태그가 tagf-v3.3 이 아니면 UWB 없이 FC 위치만 씀
+2026-12-01 01:46:16.985 태그가 점 이동 제어(op 0)에 답이 없음 → 노트북이 제어 (태그가 v3.4 가 아니면 예전 방식)
+2026-12-01 01:46:19.576 이웃 태그 0 보임: x +0.04, y +1.56 m, 높이 0.02 m, 꺼짐
+2026-12-01 01:46:19.576 태그 상태가 옴 = 태그는 인사(op 0)를 받았음 (답이 빠졌던 것) → 인사를 다시 보냄
+2026-12-01 01:46:19.877 태그가 점 이동 제어를 맡음 (v3.7 (TT-D-ERG), 명령 판 4): 명령 번호·echo, FC 값 1 Hz, 이륙 중 시작, TT-D-ERG·가상 장애물 (op 11~14)
+2026-12-01 01:46:20.657 이웃 태그 1 보임: x +0.05, y -1.36 m, 높이 0.02 m, 꺼짐
+2026-12-01 01:46:22.217 [FC CRITICAL] PreArm: Battery failsafe
+2026-12-01 01:46:22.972 GUID_TIMEOUT 0.5 s → 최고 속도 0.8 m/s 까지 씀
+2026-12-01 01:46:47.956 [FC CRITICAL] PreArm: Battery failsafe
+2026-12-01 01:46:55.845 태그 명령 6개, 그중 답(ACK)이 빠진 것 0번 (다시 보내거나 태그 상태 echo 로 확인)

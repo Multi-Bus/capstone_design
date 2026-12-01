@@ -1,0 +1,15 @@
+# Tape ranges (m) from a point 1.0 m above the floor to each anchor, 2026-12-01 room.
+# User frame: origin O on the floor, +x toward P+ (1.5, 0), +y toward the drone 6 spot (0, 1.7). Anchor heights A1 2.48, A2 2.40, A3 2.50 m.
+# set: first refit that used the point (b = 4 points, c = 9 points, d = 11 points). note: Q3/Q4 = drone 3/4 spots before they moved.
+point,x_m,y_m,A1_m,A2_m,A3_m,set,note
+O,0.0,0.0,5.80,4.96,6.94,b,
+P+,1.5,0.0,5.16,6.07,6.89,b,
+P-,-1.5,0.0,6.86,4.03,7.33,b,
+D6,0.0,1.7,4.67,4.02,8.62,b,
+D1,1.5,0.7,4.60,5.74,7.58,c,
+D2,1.5,-1.1,6.20,6.70,5.86,c,
+Q3,0.0,-1.7,7.22,6.16,5.33,c,drone 3 spot until 05:00
+Q4,-1.5,-1.1,7.61,4.98,6.24,c,drone 4 spot until 05:00
+D5,-1.5,0.7,6.32,3.50,7.94,c,
+D4,-0.6,-1.27,7.28,5.59,5.78,d,
+D3,0.6,-2.47,7.78,7.25,4.46,d,A3 first written as 3.47 (1 m off) and remeasured as 4.46

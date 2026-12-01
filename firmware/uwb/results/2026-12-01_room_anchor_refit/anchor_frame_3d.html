@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>앵커 좌표계 12-01</title>
+<style>
+:root{--bg:#f7f6f2;--card:#fff;--ink:#1f1e1b;--muted:#6b6961;--line:#dcd9cf;--grid:#ebe8df;
+--a:#c2410c;--o:#1d4ed8;--inc:#047857;--d:#7c3aed;--warn:#b45309;--tri:rgba(194,65,12,.07)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1b1a17;--card:#24231f;--ink:#ecebe6;--muted:#a3a097;
+--line:#3a3833;--grid:#2e2c28;--a:#fb923c;--o:#93c5fd;--inc:#34d399;--d:#c4b5fd;--warn:#fbbf24;--tri:rgba(251,146,60,.10)}}
+:root[data-theme="dark"]{--bg:#1b1a17;--card:#24231f;--ink:#ecebe6;--muted:#a3a097;--line:#3a3833;--grid:#2e2c28;
+--a:#fb923c;--o:#93c5fd;--inc:#34d399;--d:#c4b5fd;--warn:#fbbf24;--tri:rgba(251,146,60,.10)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,"Malgun Gothic",sans-serif}
+main{max-width:1100px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:22px;font-weight:600;margin:0 0 4px} h2{font-size:16px;font-weight:600;margin:0 0 10px}
+.sub{color:var(--muted);margin:0 0 20px}
+.grid{display:grid;grid-template-columns:1.1fr 1fr;gap:16px}
+@media (max-width:860px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+svg,canvas{width:100%;height:auto;display:block} canvas{cursor:grab;touch-action:none}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left} th{color:var(--muted);font-weight:500}
+.tblwrap{overflow-x:auto} .hint{color:var(--muted);font-size:13px;margin-top:6px}
+ol{margin:0;padding-left:20px} li{margin:4px 0} .ok{color:var(--inc)} .warn{color:var(--warn)}
+button{font:inherit;font-size:13px;padding:4px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+<h1>앵커 좌표계 (2026-12-01, 11점으로 맞춤)</h1>
+<p class="sub">원점 O = 바닥 점(높이 0). +x = O에서 (1.5, 0) 점 쪽, +y = O에서 드론 6 자리(0, 1.7) 쪽, z = 위. 단위 m. 드론은 모두 <b>+y 방향</b>을 보게 놓고 켭니다.</p>
+
+<div class="grid">
+  <section class="card">
+    <h2>위에서 본 모습 (x–y)</h2>
+    <svg id="top" viewBox="0 0 560 600" role="img" aria-label="앵커, 측정점, 드론 시작 자리의 평면 배치"></svg>
+    <p class="hint">주황 = 앵커와 삼각형, 파랑 = 줄자로 잰 점(높이 1 m), 보라 = 드론 시작 자리, 초록 = 내접원.</p>
+  </section>
+  <section class="card">
+    <h2>앵커 좌표</h2>
+    <div class="tblwrap"><table>
+      <thead><tr><th>앵커</th><th>x</th><th>y</th><th>z</th><th>프로그램 (앞, 오른쪽)</th></tr></thead>
+      <tbody id="tA"></tbody></table></div>
+    <p class="hint">점 11곳(O, P+ (1.5, 0), P− (−1.5, 0), 옛 드론 3·4 자리 Q3 (0, −1.7)·Q4 (−1.5, −1.1), 드론 1~6 자리) 위 1 m에서 잰 거리 33개로 앵커마다 (x, y)를 최소제곱으로 맞췄습니다. 높이는 잰 값.</p>
+    <h2 style="margin-top:16px">잰 거리와 맞춘 좌표의 차이</h2>
+    <div class="tblwrap"><table>
+      <thead><tr><th>점</th><th>A1</th><th>A2</th><th>A3</th></tr></thead>
+      <tbody id="tR"></tbody></table></div>
+    <h2 style="margin-top:16px">앵커끼리 바닥 거리 (줄자와 비교)</h2>
+    <div class="tblwrap"><table>
+      <thead><tr><th>구간</th><th>줄자</th><th>좌표로 계산</th><th>차이</th></tr></thead>
+      <tbody id="tAA"></tbody></table></div>
+  </section>
+</div>
+
+<section class="card" style="margin-top:16px">
+  <h2>3D (끌어서 돌리기)</h2>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><button id="b3reset">시점 초기화</button><button id="b3top">위에서 보기</button></div>
+  <canvas id="c3" width="1400" height="900" aria-label="3D 좌표계"></canvas>
+  <p class="hint">주황 = 앵커(높이 표시)와 기둥, 파랑 점선 = 측정점에서 앵커까지 잰 거리, 보라 = 드론 시작 자리, 초록 = 바닥 내접원.</p>
+</section>
+
+<section class="card" style="margin-top:16px">
+  <h2>이렇게 계산했습니다</h2>
+  <ol>
+    <li>줄자 측정 (각 점 위 1 m에서 앵커 A1, A2, A3까지, m): O (5.80, 4.96, 6.94), P+ (5.16, 6.07, 6.89), P− (6.86, 4.03, 7.33), 드론 1 (4.60, 5.74, 7.58), 드론 2 (6.20, 6.70, 5.86), Q3 (7.22, 6.16, 5.33), Q4 (7.61, 4.98, 6.24), 드론 3 (7.78, 7.25, 4.46), 드론 4 (7.28, 5.59, 5.78), 드론 5 (6.32, 3.50, 7.94), 드론 6 (4.67, 4.02, 8.62).</li>
+    <li>앵커 높이 A1 2.48, A2 2.40, A3 2.50 m로 수평 거리로 바꾼 뒤, 앵커마다 점 11곳의 거리에 가장 잘 맞는 (x, y)를 구했습니다. 드론 3 → A3는 처음 3.47 m로 잘못 적혀 다시 잰 4.46 m를 썼습니다. 맞춤 오차(rms) A1 4.3, A2 3.8, A3 3.3 cm.</li>
+    <li>축은 측정점으로 정했습니다(+x = P+ 쪽, +y = 드론 6 쪽). A1은 +y에서 오른쪽으로 약 35° 방향이라, 드론은 A1이 아니라 +y를 보게 놓습니다.</li>
+    <li>편대: 드론 1 (1.5, 0.7), 2 (1.5, −1.1), 3 (0.6, −2.47), 4 (−0.6, −1.27), 5 (−1.5, 0.7), 6 (0, 1.7). '돌아 바꾸기' 1→2→3→4→5→6→1 (한 칸 1.6~2.2 m). 점대칭이 아니라 '맞은편으로'는 짝을 못 찾아 거절됩니다.</li>
+    <li>앵커끼리 줄자 거리(A1–A2 6.72, A2–A3 10.85, A1–A3 11.42 m)는 맞추는 데 쓰지 않고 확인용으로만 썼습니다.</li>
+  </ol>
+</section>
+</main>
+
+<script>
+const A={A1:{x:3.263,y:4.648,z:2.48},A2:{x:-3.409,y:3.300,z:2.40},A3:{x:0.879,y:-6.710,z:2.50}};
+const P={O:{x:0,y:0,r:{A1:5.80,A2:4.96,A3:6.94}},'P+':{x:1.5,y:0,r:{A1:5.16,A2:6.07,A3:6.89}},'P−':{x:-1.5,y:0,r:{A1:6.86,A2:4.03,A3:7.33}},
+ '드론 1':{x:1.5,y:0.7,r:{A1:4.60,A2:5.74,A3:7.58}},'드론 2':{x:1.5,y:-1.1,r:{A1:6.20,A2:6.70,A3:5.86}},'Q3':{x:0,y:-1.7,r:{A1:7.22,A2:6.16,A3:5.33}},
+ 'Q4':{x:-1.5,y:-1.1,r:{A1:7.61,A2:4.98,A3:6.24}},'드론 3':{x:0.6,y:-2.47,r:{A1:7.78,A2:7.25,A3:4.46}},'드론 4':{x:-0.6,y:-1.27,r:{A1:7.28,A2:5.59,A3:5.78}},'드론 5':{x:-1.5,y:0.7,r:{A1:6.32,A2:3.50,A3:7.94}},'드론 6':{x:0,y:1.7,r:{A1:4.67,A2:4.02,A3:8.62}}};
+const isDrone=n=>n.startsWith('드론');
+const TAPE=[['A1','A2',6.72],['A2','A3',10.85],['A1','A3',11.42]];
+const K=['A1','A2','A3'],f=(v,n=3)=>(Math.abs(v)<5e-4?0:v).toFixed(n),d2=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const L={a1:d2(A.A2,A.A3),a2:d2(A.A1,A.A3),a3:d2(A.A1,A.A2)};const per=L.a1+L.a2+L.a3,s=per/2;
+const Iin={x:(L.a1*A.A1.x+L.a2*A.A2.x+L.a3*A.A3.x)/per,y:(L.a1*A.A1.y+L.a2*A.A2.y+L.a3*A.A3.y)/per};
+const area=Math.abs((A.A2.x-A.A1.x)*(A.A3.y-A.A1.y)-(A.A3.x-A.A1.x)*(A.A2.y-A.A1.y))/2,rin=area/s;
+
+document.getElementById('tA').innerHTML=K.map(k=>{const a=A[k];return `<tr><td>${k}</td><td>${f(a.x)}</td><td>${f(a.y)}</td><td>${a.z.toFixed(2)}</td><td>(${f(a.y)}, ${f(a.x)})</td></tr>`}).join('');
+document.getElementById('tR').innerHTML=Object.entries(P).map(([n,p])=>`<tr><td>${n} (${f(p.x,1)}, ${f(p.y,1)})</td>`+K.map(k=>{
+ const e=Math.hypot(p.x-A[k].x,p.y-A[k].y,1-A[k].z)-p.r[k],x=p.ex&&p.ex.includes(k);return `<td class="${!x&&Math.abs(e)<0.1?'ok':'warn'}">${e>=0?'+':''}${(e*100).toFixed(1)} cm${x?' (뺌)':''}</td>`}).join('')+'</tr>').join('');
+document.getElementById('tAA').innerHTML=TAPE.map(([a,b,t])=>{const c=d2(A[a],A[b]),e=c-t;return `<tr><td>${a}–${b}</td><td>${t.toFixed(2)}</td><td>${c.toFixed(2)}</td><td class="${Math.abs(e)<0.15?'ok':'warn'}">${e>=0?'+':''}${(e*100).toFixed(0)} cm</td></tr>`}).join('');
+
+(function(){const sv=document.getElementById('top'),W=560,sc=38,cx=W/2-10,cy=300;const X=x=>cx+x*sc,Y=y=>cy-y*sc;let g='';
+ for(let i=-7;i<=7;i++){g+=`<line x1="${X(i)}" y1="${Y(-7.4)}" x2="${X(i)}" y2="${Y(7.4)}" stroke="var(--grid)"/><line x1="${X(-7)}" y1="${Y(i)}" x2="${X(7)}" y2="${Y(i)}" stroke="var(--grid)"/>`}
+ g+=`<line x1="${X(-7)}" y1="${Y(0)}" x2="${X(7)}" y2="${Y(0)}" stroke="var(--muted)"/><line x1="${X(0)}" y1="${Y(-7.4)}" x2="${X(0)}" y2="${Y(7.4)}" stroke="var(--muted)"/>`;
+ g+=`<text x="${X(6.9)}" y="${Y(0)-6}" fill="var(--muted)" font-size="13" text-anchor="end">+x</text><text x="${X(0)+6}" y="${Y(7.1)}" fill="var(--muted)" font-size="13">+y (드론 앞)</text>`;
+ for(let i=-6;i<=6;i+=2)if(i){g+=`<text x="${X(i)}" y="${Y(0)+15}" fill="var(--muted)" font-size="11" text-anchor="middle">${i}</text><text x="${X(0)-6}" y="${Y(i)+4}" fill="var(--muted)" font-size="11" text-anchor="end">${i}</text>`}
+ g+=`<polygon points="${K.map(k=>X(A[k].x)+','+Y(A[k].y)).join(' ')}" fill="var(--tri)" stroke="var(--a)" stroke-dasharray="5 4"/>`;
+ g+=`<circle cx="${X(Iin.x)}" cy="${Y(Iin.y)}" r="${rin*sc}" fill="none" stroke="var(--inc)" stroke-dasharray="4 3"/><circle cx="${X(Iin.x)}" cy="${Y(Iin.y)}" r="4" fill="var(--inc)"/>`;
+ for(const [n,p] of Object.entries(P)){const isD=isDrone(n);
+  g+=`<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="${isD?11:4}" fill="${isD?'none':'var(--o)'}" stroke="${isD?'var(--d)':'none'}" stroke-width="1.5"/>`;
+  g+=`<text x="${X(p.x)}" y="${Y(p.y)+(isD?4.5:17)}" fill="${isD?'var(--d)':'var(--o)'}" font-size="${isD?12:12}" font-weight="600" text-anchor="middle">${isD?n.slice(-1):n}</text>`}
+ for(const k of K){const a=A[k];g+=`<rect x="${X(a.x)-7}" y="${Y(a.y)-7}" width="14" height="14" rx="3" fill="var(--a)"/>`;
+  const anc=a.x<-2?'start':a.x>2?'end':'middle',dx=a.x<-2?-8:a.x>2?8:0,dy=a.y>0?-12:22;
+  g+=`<text x="${X(a.x)+dx}" y="${Y(a.y)+dy}" fill="var(--a)" font-size="13" font-weight="600" text-anchor="${anc}">${k} (${f(a.x,2)}, ${f(a.y,2)}, ${a.z.toFixed(2)})</text>`}
+ sv.innerHTML=g})();
+
+(function(){const cv=document.getElementById('c3'),ctx=cv.getContext('2d');const Y0=0.4,P0=0.6;let yaw=Y0,pitch=P0;
+ const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+ const proj=([x,y,z])=>{const c=Math.cos(yaw),s=Math.sin(yaw),x1=x*c-y*s,y1=x*s+y*c,cp=Math.cos(pitch),sp=Math.sin(pitch),k=52;return [cv.width/2+x1*k,cv.height*0.6+(-y1*sp-z*cp)*k]};
+ function line(a,b,col,w=2,dash=[]){const p=proj(a),q=proj(b);ctx.strokeStyle=col;ctx.lineWidth=w;ctx.setLineDash(dash);ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.stroke();ctx.setLineDash([])}
+ function text(pt,t,col,size=24,dx=0,dy=0){const q=proj(pt);ctx.fillStyle=col;ctx.font=`600 ${size}px system-ui,"Malgun Gothic",sans-serif`;ctx.textAlign='center';ctx.fillText(t,q[0]+dx,q[1]+dy)}
+ function dot(pt,col,r){const q=proj(pt);ctx.fillStyle=col;ctx.beginPath();ctx.arc(q[0],q[1],r,0,7);ctx.fill()}
+ function draw(){ctx.clearRect(0,0,cv.width,cv.height);const grid=css('--grid'),mut=css('--muted'),ac=css('--a'),oc=css('--o'),ic=css('--inc'),dc=css('--d'),ink=css('--ink');
+  for(let i=-7;i<=7;i++){line([i,-7,0],[i,7,0],grid,1.5);line([-7,i,0],[7,i,0],grid,1.5)}
+  line([0,0,0],[6.5,0,0],mut,3);line([0,0,0],[0,6.5,0],mut,3);line([0,0,0],[0,0,3],mut,3);text([6.9,0,0],'+x',mut);text([0,6.9,0],'+y',mut);text([0,0,3.3],'+z',mut);
+  for(let i=0;i<3;i++){const a=A[K[i]],b=A[K[(i+1)%3]];line([a.x,a.y,0],[b.x,b.y,0],ac,2.5,[10,8]);line([a.x,a.y,a.z],[b.x,b.y,b.z],ac,1.5,[4,6])}
+  ctx.strokeStyle=ic;ctx.lineWidth=2;ctx.setLineDash([6,5]);ctx.beginPath();for(let t=0;t<=64;t++){const th=t/64*2*Math.PI,q=proj([Iin.x+rin*Math.cos(th),Iin.y+rin*Math.sin(th),0]);t?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])}ctx.stroke();ctx.setLineDash([]);
+  for(const [n,p] of Object.entries(P)){line([p.x,p.y,0],[p.x,p.y,1],ink,1.5,[3,4]);for(const k of K){if(p.ex&&p.ex.includes(k))continue;const a=A[k];line([p.x,p.y,1],[a.x,a.y,a.z],oc,1,[2,7])}
+   if(n==='O'){dot([0,0,0],ink,7);text([0,0,0],'O',ink,22,-20,8)}else if(isDrone(n)){dot([p.x,p.y,1],dc,10);text([p.x,p.y,1],n.slice(-1),dc,22,0,-16)}else{dot([p.x,p.y,1],oc,7)}}
+  for(const k of K){const a=A[k];line([a.x,a.y,0],[a.x,a.y,a.z],ac,2.5,[6,5]);const q=proj([a.x,a.y,a.z]);ctx.fillStyle=ac;ctx.fillRect(q[0]-12,q[1]-12,24,24);text([a.x,a.y,a.z],`${k}  z ${a.z.toFixed(2)}`,ac,24,0,-22)}}
+ let drag=null;cv.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY,yaw,pitch];cv.setPointerCapture(e.pointerId);cv.style.cursor='grabbing'});
+ cv.addEventListener('pointermove',e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*0.008;pitch=Math.max(0.05,Math.min(1.55,drag[3]+(e.clientY-drag[1])*0.006));draw()});
+ cv.addEventListener('pointerup',()=>{drag=null;cv.style.cursor='grab'});
+ document.getElementById('b3reset').onclick=()=>{yaw=Y0;pitch=P0;draw()};document.getElementById('b3top').onclick=()=>{yaw=0;pitch=1.55;draw()};
+ matchMedia('(prefers-color-scheme: dark)').addEventListener('change',draw);draw()})();
+</script>
+</body>
+</html>
