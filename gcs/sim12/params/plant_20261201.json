@@ -1,0 +1,12 @@
+{
+  "dead_ms": {"value": 360, "source": "실측에서 계산 (11-29 3호기, ttd_multisim MeasuredFC)"},
+  "tau": {"value": 0.24, "source": "실측에서 계산 (11-29 3호기, ttd_multisim MeasuredFC)"},
+  "accel_max": {"value": 2.5, "source": "실측에서 계산 (11-29 3호기, ttd_multisim MeasuredFC)"},
+  "creep": {"value": 0.10, "source": "실측에서 계산 (11-29 3호기, ttd_multisim MeasuredFC)"},
+  "pos_sigma": {"value": 0.03, "source": "가정 (Task 8 에서 12-01 로그로 교체)"},
+  "pos_tau": {"value": 0.5, "source": "가정 (Task 8 에서 12-01 로그로 교체)"},
+  "alt_sigma": {"value": 0.04, "source": "가정 (Task 8 에서 12-01 로그로 교체)"},
+  "alt_tau": {"value": 0.5, "source": "가정 (Task 8 에서 12-01 로그로 교체)"},
+  "tilt_sigma_deg": {"value": 0.8, "source": "가정 (Task 8 에서 12-01 로그로 교체)"},
+  "tilt_tau": {"value": 0.5, "source": "가정 (Task 8 에서 12-01 로그로 교체)"}
+}
