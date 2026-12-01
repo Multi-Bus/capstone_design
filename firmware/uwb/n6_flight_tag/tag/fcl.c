@@ -115,9 +115,12 @@ enum {
 #define TG_START_YAW_RAD 0.349f   /* 시작 명령 때 기수가 시작 자리 때와 20도 안 */
 
 /* TT-D-ERG (fcl.h 의 9, tagf-v3.7) */
+#ifndef TTD_OBS_MAX_CFG
+#define TTD_OBS_MAX_CFG 8              /* 시뮬 빌드만 -DTTD_OBS_MAX_CFG=16 등으로 바꾼다 (실기는 8) */
+#endif
 enum {
     TTD_OFF = 0, TTD_WAIT = 1, TTD_RUN = 2,
-    TTD_OBS_MAX = 8,               /* 가상 장애물 (op 11) */
+    TTD_OBS_MAX = TTD_OBS_MAX_CFG, /* 가상 장애물 (op 11) */
     TTD_WAIT_MS = 5000,            /* op 13 b > 0: 이 안에 이웃 b 대의 관을 못 받으면 그만 (E ttd_wait_timeout) */
     TTD_FRESH_TUBE_MS = 1000,      /* 시작 조건: 이 안에 받은 관만 센다 */
     TTD_FORGET_MS = 10000,         /* op 13 으로 켤 때 이만큼 못 들은 이웃의 관은 잊는다 (도는 동안에는 나이로 버리지 않는다) */
