@@ -46,3 +46,8 @@ def test_state_has_dashboard_keys(dll_dir):
     assert len(s["goal_area"]) == 1 and ga[0] > s["fence"][0] + 2.7 and ga[1] < s["fence"][1] - 2.7
     for key in ("mode", "t", "obstacles", "goals", "paths", "tubes", "min_pair", "cross", "speed_factor"):
         assert key in s
+
+
+def test_event_secs_lengths():
+    from gcs.sim12.metrics import event_secs
+    assert event_secs([1, 0.1, 0.1, 1, 0.1], 0.5, dt=0.02) == [0.04, 0.02]

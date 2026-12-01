@@ -35,6 +35,20 @@ def count_events(dists, thr):
     return n
 
 
+def event_secs(dists, thr, dt=0.02):
+    """thr 아래로 들어간 구간마다 길이 (s). 참 위치는 20 ms 마다 기록된다."""
+    out, n = [], 0
+    for d in dists:
+        if d < thr:
+            n += 1
+        elif n:
+            out.append(n * dt)
+            n = 0
+    if n:
+        out.append(n * dt)
+    return out
+
+
 def compute(sim, goals_user=None, since_ms=0):
     sw, world = sim.sw, sim.world
     n = sim.n
@@ -74,6 +88,7 @@ def compute(sim, goals_user=None, since_ms=0):
             ferr_series[f].append((ms / 1000, sum(errs) / len(errs)))
     contacts = sum(count_events(v, CONTACT_M) for v in pair_series.values())
     safety = sum(count_events(v, SAFETY_M) for v in pair_series.values())
+    secs = [x for v in pair_series.values() for x in event_secs(v, SAFETY_M)]
 
     arrival = [None] * n          # 마지막 goto 부터 도착까지 (s)
     issued = []                   # goto 를 보낸 편대의 도착 여부
@@ -105,6 +120,8 @@ def compute(sim, goals_user=None, since_ms=0):
         "min_center_inter": min(inter) if inter else None,
         "contacts": contacts,
         "safety_violations": safety,
+        "safety_total_s": round(sum(secs), 2),      # 0.50 m 아래였던 시간 합 (모든 쌍)
+        "safety_longest_s": round(max(secs, default=0.0), 2),
         "deadlock": arrived is False and speed_end < DEADLOCK_V,
         "formation_err_mean": sum(ferr) / len(ferr) if ferr else None,
         "formation_err_max": max(ferr) if ferr else None,
