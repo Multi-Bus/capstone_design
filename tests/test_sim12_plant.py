@@ -52,6 +52,15 @@ def test_jitter_fc_hover_sigma():
     assert statistics.pstdev(ns) == pytest.approx(p["pos_sigma"], rel=0.25)
 
 
+def test_no_position_jitter_on_ground():
+    p = load_plant(PARAMS)
+    fc = JitterFC((0.0, 0.0), 0.0, random.Random(1), p, drift=(0.0, 0.0), fc_start=(0.0, 0.0))
+    fc.armed = True                               # 시동만 걸고 아직 안 떴다
+    for t in range(1, 3001):
+        fc.step(0.001, t)
+    assert (fc.n, fc.e) == (0.0, 0.0)
+
+
 def test_tilt_follows_accel():
     fc, p = _fc()
     for t in range(1, 8001):                      # 호버 8 s

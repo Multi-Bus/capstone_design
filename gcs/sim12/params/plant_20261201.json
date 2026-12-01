@@ -1,42 +1,42 @@
 {
   "dead_ms": {
     "value": 360,
-    "source": "11-29 실측에서 계산 값 유지 (12-01 로그에 명령 열이 비어 다시 맞추지 못함)"
+    "source": "11-29 실측에서 계산 값 유지 (명령 기록이 없어 다시 맞추지 못함)"
   },
   "tau": {
     "value": 0.24,
-    "source": "11-29 실측에서 계산 값 유지 (12-01 로그에 명령 열이 비어 다시 맞추지 못함)"
+    "source": "11-29 실측에서 계산 값 유지 (명령 기록이 없어 다시 맞추지 못함)"
   },
   "accel_max": {
     "value": 2.5,
-    "source": "11-29 실측에서 계산 값 유지 (12-01 로그에 명령 열이 비어 다시 맞추지 못함)"
+    "source": "11-29 실측에서 계산 값 유지 (명령 기록이 없어 다시 맞추지 못함)"
   },
   "creep": {
     "value": 0.1,
-    "source": "11-29 실측에서 계산 값 유지 (12-01 로그에 명령 열이 비어 다시 맞추지 못함)"
+    "source": "11-29 실측에서 계산 값 유지 (명령 기록이 없어 다시 맞추지 못함)"
   },
   "pos_sigma": {
-    "value": 0.052,
-    "source": "실측에서 계산 (12-01 060527 호버 trace x, y 산포, UWB 잡음 포함 상한)"
+    "value": 0.018,
+    "source": "실측에서 계산 (11-30 SD 50 Hz 호버 (drone3_boot_line1256415.raw.log·tag2_run5.raw.log, 구간 평균을 뺀 표준편차) 위치 x, y)"
   },
   "pos_tau": {
     "value": 0.382,
-    "source": "실측에서 계산 (11-30 SD 50 Hz 호버: drone3 부팅·tag2_run5)"
+    "source": "실측에서 계산 (11-30 SD 50 Hz 호버 (drone3_boot_line1256415.raw.log·tag2_run5.raw.log, 구간 평균을 뺀 표준편차))"
   },
   "alt_sigma": {
-    "value": 0.032,
-    "source": "실측에서 계산 (12-01 060527 호버 trace 높이 산포)"
+    "value": 0.0052,
+    "source": "실측에서 계산 (11-30 SD 50 Hz 호버 (drone3_boot_line1256415.raw.log·tag2_run5.raw.log, 구간 평균을 뺀 표준편차) 높이)"
   },
   "alt_tau": {
     "value": 0.392,
-    "source": "실측에서 계산 (11-30 SD 50 Hz 호버: drone3 부팅·tag2_run5)"
+    "source": "실측에서 계산 (11-30 SD 50 Hz 호버 (drone3_boot_line1256415.raw.log·tag2_run5.raw.log, 구간 평균을 뺀 표준편차))"
   },
   "tilt_sigma_deg": {
-    "value": 1.19,
-    "source": "실측에서 계산 (12-01 060527 호버 att roll·pitch, 1 Hz 표본)"
+    "value": 0.29,
+    "source": "실측에서 계산 (11-30 SD 50 Hz 호버 (drone3_boot_line1256415.raw.log·tag2_run5.raw.log, 구간 평균을 뺀 표준편차) roll·pitch 제곱평균)"
   },
   "tilt_tau": {
     "value": 0.283,
-    "source": "실측에서 계산 (11-30 SD 50 Hz 호버: roll·pitch)"
+    "source": "실측에서 계산 (11-30 SD 50 Hz 호버 (drone3_boot_line1256415.raw.log·tag2_run5.raw.log, 구간 평균을 뺀 표준편차))"
   }
 }

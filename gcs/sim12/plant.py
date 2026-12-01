@@ -3,7 +3,7 @@
 AR1(sigma, tau_c, rng): 정상 상태 표준편차 sigma, 자기상관 exp(-lag/tau_c). step(dt) 마다 갱신.
 JitterFC(MeasuredFC): 수평·높이 응답은 params 에서 읽는다. MeasuredFC.step/emit 은 가속 2.5 와 ATTITUDE 0 을
     상수로 가지고 있어서 ttd_multisim.py 를 건드리지 않으려고 여기서 다시 쓴다.
-    - 위치 흔들림: 적분한 n, e 에 AR1 값의 변화량만 더한다 (흔들림이 쌓이지 않는다). 참 위치와 보고 위치 모두에 들어간다.
+    - 위치 흔들림: 적분한 n, e 에 AR1 값의 변화량만 더한다 (흔들림이 쌓이지 않는다). 참 위치와 보고 위치 모두에 들어간다. 공중에서만.
     - 높이 흔들림: 적분한 높이 _z 는 그대로 두고 alt = _z + AR1 로 둔다 (제어기가 흔들림을 쫓지 않도록). 공중에서만.
     - roll, pitch: 수평 가속도로 atan(a/g) (ArduPilot 부호: 앞으로 가속하면 pitch 음수, 오른쪽으로 가속하면 roll 양수)
       + AR1. 각속도는 0.
@@ -120,8 +120,8 @@ class JitterFC(tm.MeasuredFC):
         else:
             self.ground_ms = None
 
-        for j in range(2):                          # 위치 흔들림: 변화량만 더한다
-            new = self._pos_ar[j].step(dt)
+        for j in range(2):                          # 위치 흔들림: 변화량만 더한다. 지상에서는 없다 (붙어 있던 값도 걷어낸다)
+            new = self._pos_ar[j].step(dt) if self._z > 0.02 else 0.0
             if j == 0:
                 self.n += new - self._pos_applied[0]
             else:

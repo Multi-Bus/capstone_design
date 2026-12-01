@@ -223,8 +223,9 @@ def tau_from_segments(segs, key, dt=0.02, min_len=HOVER_MIN_S):
 
 # ---------- 검증: 호버 흔들림 시뮬 ----------
 
-def sim_hover_sigma(params, seconds=60.0, seed=1):
-    """JitterFC 를 1.0 m 에서 호버시키고 높이, roll, pitch 의 표준편차 (시뮬)"""
+def sim_hover_sigma(params, seconds=60.0, seed=1, chunk_s=3.0):
+    """JitterFC 를 1.0 m 에서 호버시키고 위치, 높이, roll, pitch 의 표준편차 (시뮬).
+    실측 SD 호버 구간 (2~3 s, 구간 평균을 뺌) 과 같은 방식으로 재려고 50 Hz 로 뽑아 chunk_s 짜리로 나눠 구간 평균을 빼고 모은다."""
     import random
     from .plant import JitterFC
     fc = JitterFC((0.0, 0.0), 0.0, random.Random(seed), params, drift=(0.0, 0.0), fc_start=(0.0, 0.0))
@@ -232,15 +233,20 @@ def sim_hover_sigma(params, seconds=60.0, seed=1):
     fc.takeoff(1.0)
     for t in range(1, 6000):
         fc.step(0.001, t)
-    alt, roll, pitch = [], [], []
+    cols = {"pos": [], "alt": [], "roll": [], "pitch": []}
     for t in range(6000, 6000 + int(seconds * 1000)):
         fc.step(0.001, t)
-        if t % 10 == 0:
-            alt.append(fc.alt)
+        if t % 20 == 0:
             r, p = fc.tilt()
-            roll.append(r)
-            pitch.append(p)
-    return {"alt": statistics.pstdev(alt), "roll": statistics.pstdev(roll), "pitch": statistics.pstdev(pitch)}
+            cols["pos"].append((fc.n, fc.e))
+            cols["alt"].append(fc.alt)
+            cols["roll"].append(r)
+            cols["pitch"].append(p)
+    m = int(chunk_s / 0.02)
+    chunks = lambda x: [x[i:i + m] for i in range(0, len(x) - m + 1, m)]
+    return {"pos": pooled_sigma(chunks([q[0] for q in cols["pos"]]) + chunks([q[1] for q in cols["pos"]])),
+            "alt": pooled_sigma(chunks(cols["alt"])),
+            "roll": pooled_sigma(chunks(cols["roll"])), "pitch": pooled_sigma(chunks(cols["pitch"]))}
 
 
 # ---------- CLI ----------
@@ -279,24 +285,27 @@ def fit_folder(folder):
     }
 
 
-def new_values(fit, taus, tilt_tau, cur):
+def new_values(sd, taus, tilt_tau, cur):
     """맞춘 값 (출처 포함). 응답 값(죽은 시간, tau, 가속 한도, creep)은 11-29 값을 그대로 둔다."""
     new = {k: dict(v) for k, v in cur.items()}
-    new["pos_sigma"] = {"value": round(fit["pos_sigma_obs"], 3),
-                        "source": "실측에서 계산 (12-01 060527 호버 trace x, y 산포, UWB 잡음 포함 상한)"}
-    new["alt_sigma"] = {"value": round(fit["alt_sigma_obs"], 3),
-                        "source": "실측에서 계산 (12-01 060527 호버 trace 높이 산포)"}
-    new["tilt_sigma_deg"] = {"value": round(fit["tilt_sigma_obs"], 2),
-                             "source": "실측에서 계산 (12-01 060527 호버 att roll·pitch, 1 Hz 표본)"}
-    new["pos_tau"] = {"value": round((taus["x"] + taus["y"]) / 2, 3),
-                      "source": "실측에서 계산 (11-30 SD 50 Hz 호버: drone3 부팅·tag2_run5)"}
-    new["alt_tau"] = {"value": round(taus["h"], 3),
-                      "source": "실측에서 계산 (11-30 SD 50 Hz 호버: drone3 부팅·tag2_run5)"}
-    new["tilt_tau"] = {"value": round(tilt_tau, 3),
-                       "source": "실측에서 계산 (11-30 SD 50 Hz 호버: roll·pitch)"}
+    src = f"11-30 SD 50 Hz 호버 ({'·'.join(SD_TAU_FILES)}, 구간 평균을 뺀 표준편차)"
+    new["pos_sigma"] = {"value": round(sd["pos"], 3), "source": "실측에서 계산 (" + src + " 위치 x, y)"}
+    new["alt_sigma"] = {"value": round(sd["alt"], 4), "source": "실측에서 계산 (" + src + " 높이)"}
+    new["tilt_sigma_deg"] = {"value": round(sd["tilt"], 2), "source": "실측에서 계산 (" + src + " roll·pitch 제곱평균)"}
+    new["pos_tau"] = {"value": round((taus["x"] + taus["y"]) / 2, 3), "source": "실측에서 계산 (" + src + ")"}
+    new["alt_tau"] = {"value": round(taus["h"], 3), "source": "실측에서 계산 (" + src + ")"}
+    new["tilt_tau"] = {"value": round(tilt_tau, 3), "source": "실측에서 계산 (" + src + ")"}
     for k in RESPONSE_KEYS:
-        new[k]["source"] = "11-29 실측에서 계산 값 유지 (12-01 로그에 명령 열이 비어 다시 맞추지 못함)"
+        new[k]["source"] = "11-29 실측에서 계산 값 유지 (명령 기록이 없어 다시 맞추지 못함)"
     return new
+
+
+def sd_sigmas(segs):
+    """SD 호버 구간 묶음의 위치(x, y), 높이, 기울기(roll·pitch 제곱평균) 표준편차"""
+    roll, pitch = pooled_sigma([s["roll"] for s in segs]), pooled_sigma([s["pitch"] for s in segs])
+    return {"pos": pooled_sigma([s["x"] for s in segs] + [s["y"] for s in segs]),
+            "alt": pooled_sigma([s["h"] for s in segs]), "roll": roll, "pitch": pitch,
+            "tilt": math.sqrt((roll ** 2 + pitch ** 2) / 2), "n_segments": len(segs)}
 
 
 def main(argv=None):
@@ -319,17 +328,12 @@ def main(argv=None):
         taus[key], tau_n[key] = tau_from_segments(tau_segs, key)
     tilt_tau = statistics.median([taus["roll"], taus["pitch"]])
 
-    chk = sd_hover(sd / SD_CHECK_FILE)
-    real = {"alt": pooled_sigma([s["h"] for s in chk]),
-            "roll": pooled_sigma([s["roll"] for s in chk]),
-            "pitch": pooled_sigma([s["pitch"] for s in chk]),
-            "n_segments": len(chk)}
-    real["tilt"] = math.sqrt((real["roll"] ** 2 + real["pitch"] ** 2) / 2)
+    sdf = sd_sigmas(tau_segs)
+    real = sd_sigmas(sd_hover(sd / SD_CHECK_FILE))
 
-    new = new_values(fit, taus, tilt_tau, cur)
+    new = new_values(sdf, taus, tilt_tau, cur)
     sim = sim_hover_sigma(cur_values(new))
-    ratio = {"alt": sim["alt"] / real["alt"], "roll": sim["roll"] / real["roll"],
-             "pitch": sim["pitch"] / real["pitch"]}
+    ratio = {k: sim[k] / real[k] for k in ("pos", "alt", "roll", "pitch")}
     n_fl = 0
     for d in range(1, 7):
         p = Path(a.check) / f"n6_swarm_20261201_051558_d{d}_uwb.csv"
@@ -337,7 +341,8 @@ def main(argv=None):
             n_fl += sum(1 for r in csv.DictReader(open(p, newline="", encoding="utf-8")) if _f(r["height"]) > 0.5)
 
     out = {
-        "fit": {k: v for k, v in fit.items() if k != "seg_seconds"},
+        "upper_bound_12_01_incl_control_and_uwb": {k: v for k, v in fit.items() if k != "seg_seconds"},
+        "sd_fit": sdf,
         "seg_seconds": fit["seg_seconds"],
         "sd_tau": {**taus, **{k + "_n": v for k, v in tau_n.items()}, "tilt_tau_median": tilt_tau},
         "sd_check_real": real,
