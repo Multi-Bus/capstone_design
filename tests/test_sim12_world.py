@@ -116,8 +116,12 @@ def test_single_obstacles_scene_is_valid():
     assert len(blocking) >= 3
     # 노트북 격자 (편대 반경 + 0.5 m 부풀림) 에서 우회 경로가 있어야 한다
     from swarm.path_planning import plan
-    from gcs.sim12.laptop import _grid
+    from gcs.sim12.laptop import _grid, goal_area
     infl = max(math.hypot(*s) for s in SLOTS_A_USER) + 0.5
     xmin, _, ymin, _ = w.fence_user
-    path = plan(_grid(w, 0.2, infl), 0.2, (sx - xmin, sy - ymin), (gx - xmin, gy - ymin))
+    band = goal_area(w, SLOTS_A_USER)[0] - xmin        # 중심 띠: 가장 먼 슬롯 반경 + 0.55 m
+    assert band == pytest.approx(max(math.hypot(*s) for s in SLOTS_A_USER) + 0.55)
+    path = plan(_grid(w, 0.2, infl, band), 0.2, (sx - xmin, sy - ymin), (gx - xmin, gy - ymin))
     assert path is not None
+    gx0, gx1, gy0, gy1 = goal_area(w, SLOTS_A_USER)
+    assert all(gx0 - 1e-6 <= px + xmin <= gx1 + 1e-6 and gy0 - 1e-6 <= py + ymin <= gy1 + 1e-6 for px, py in path)

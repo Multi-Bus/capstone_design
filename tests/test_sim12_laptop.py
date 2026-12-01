@@ -1,4 +1,5 @@
 """sim12 Task 5: 노트북 계층 (laptop.py, engine.py 연결). 실행: python -m pytest -q tests/test_sim12_laptop.py"""
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from gcs.sim12 import metrics  # noqa: E402
 from gcs.sim12.engine import Sim12  # noqa: E402
-from gcs.sim12.laptop import MARGIN, is_inside  # noqa: E402
+from gcs.sim12.run import run_one  # noqa: E402
+from gcs.sim12.laptop import MARGIN, goal_area, is_inside  # noqa: E402
 from gcs.sim12.world import World, load_scenario, map_to_user  # noqa: E402
 
 SCENARIO = ROOT / "gcs" / "sim12" / "scenarios" / "single_obstacles.json"
@@ -50,6 +52,14 @@ def test_astar_goes_around_wall(dll_dir):
     assert m["arrived"] and m["contacts"] == 0 and m["obstacle_clear_min"] > 0
 
 
+@pytest.mark.skipif(os.environ.get("SIM12_SLOW") != "1", reason="느린 시험: SIM12_SLOW=1 로 켠다 (약 1 분)")
+def test_wall_scenario_five_seeds(dll_dir):
+    sc = load_scenario(SCENARIO)
+    for seed in range(1, 6):
+        r = run_one(sc, seed, True, 0.005, dll_dir)
+        assert r["arrived"] and r["contacts"] == 0, f"seed {seed}: {r['arrival_s']} 접촉 {r['contacts']}"
+
+
 def test_arrival_counts_from_goto_not_start_hover(dll_dir):
     sim = Sim12(World(), n_formations=1, out_dir=dll_dir, start_centers=[(0.0, 0.0)])
     assert sim.prepare()
@@ -59,6 +69,16 @@ def test_arrival_counts_from_goto_not_start_hover(dll_dir):
         sim.step()
     m = metrics.compute(sim, sim.goals_user)
     assert m["arrived"] is False and all(a is None for a in m["arrival_s"])
+
+
+def test_goal_near_fence_refused_slots_stay_inside(dll_dir):
+    sim = Sim12(World(), n_formations=1, out_dir=dll_dir, start_centers=[(0.0, 0.0)])
+    assert sim.prepare()
+    gx0, gx1, gy0, gy1 = goal_area(sim.world, sim.laptops[0].slots)
+    assert sim.goto(0, gx1 + 0.1, 0.0) is not None      # 슬롯 하나는 벽 안이지만 중심이 띠 안
+    assert sim.goto(0, gx1 - 0.05, 0.0) is None
+    path = sim.laptops[0].path_user
+    assert all(gx0 <= x <= gx1 and gy0 <= y <= gy1 for x, y in path)
 
 
 def test_goal_inside_obstacle_refused(dll_dir):
@@ -97,7 +117,7 @@ def test_stale_position_goal_bounded(dll_dir):
     assert sim.prepare()
     lp = sim.laptops[0]
     lp.ble_loss = 1.0                                   # 위치를 전혀 못 받음
-    assert sim.goto(0, 3.0, 0.0) is None
+    assert sim.goto(0, 2.0, 0.0) is None
     for _ in range(100):                                # 2 s
         sim.step()
     log = [g for g in lp.goal_log if not g[2]]
@@ -111,7 +131,7 @@ def test_formation_error_small_in_open_space(dll_dir):
     sim = Sim12(World(), n_formations=1, out_dir=dll_dir, start_centers=[(0.8, -0.2)])
     assert sim.prepare()
     t0 = sim.sw.now
-    assert sim.goto(0, 0.8, 7.6) is None                # 직진 7.8 m (구역 높이 때문에 8 m 는 안 들어감)
+    assert sim.goto(0, 0.8, 7.4) is None                # 직진 7.6 m (목표 구역 높이 때문에 이보다 멀리는 못 감)
     for _ in range(int(60 / sim.dt)):
         sim.step()
         if all(lp.arrived for lp in sim.laptops):

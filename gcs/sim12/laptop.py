@@ -52,8 +52,17 @@ def project_inside(world, p, r_a):
     return (x, y)
 
 
-def _grid(world, res, inflate_m):
-    """구역 직사각형 격자 (행 = y, 열 = x, 원점 = 구역 왼쪽 아래). 장애물 원만 inflate_m 부풀리고, 벽 띠는 그대로 막는다."""
+def goal_area(world, slots):
+    """편대 중심 목표가 받아들여지는 직사각형 [xmin, xmax, ymin, ymax]: 구역을 (가장 먼 슬롯 반경 + MARGIN) 만큼 줄인 것.
+    A* 격자의 벽 띠와 같은 폭이라서 중심이 이 안이면 슬롯이 벽 MARGIN 안으로 들어가지 않는다."""
+    b = max(math.hypot(sx, sy) for sx, sy in slots) + MARGIN
+    xmin, xmax, ymin, ymax = world.fence_user
+    return [xmin + b, xmax - b, ymin + b, ymax - b]
+
+
+def _grid(world, res, inflate_m, band=MARGIN):
+    """구역 직사각형 격자 (행 = y, 열 = x, 원점 = 구역 왼쪽 아래). 장애물 원만 inflate_m 부풀리고, 벽 띠 (폭 band) 는 그대로 막는다.
+    경로는 편대 중심이 지나므로 band = 가장 먼 슬롯 반경 + MARGIN 을 넣는다."""
     xmin, xmax, ymin, ymax = world.fence_user
     ncol = int(math.ceil((xmax - xmin) / res)) + 1
     nrow = int(math.ceil((ymax - ymin) / res)) + 1
@@ -63,8 +72,8 @@ def _grid(world, res, inflate_m):
         obs |= np.hypot(X - ox, Y - oy) < r
     if obs.any():
         obs = inflate(obs, int(math.ceil(inflate_m / res)))
-    band = (X < xmin + MARGIN) | (X > xmax - MARGIN) | (Y < ymin + MARGIN) | (Y > ymax - MARGIN)
-    return obs | band
+    wall = (X < xmin + band) | (X > xmax - band) | (Y < ymin + band) | (Y > ymax - band)
+    return obs | wall
 
 
 class FormationLaptop:
@@ -133,9 +142,12 @@ class FormationLaptop:
             why = why_outside(self.world, q, MARGIN)
             if why:
                 return why, None
+        gx0, gx1, gy0, gy1 = goal_area(self.world, self.slots)
+        if not (gx0 <= x <= gx1 and gy0 <= y <= gy1):
+            return "목표가 비행 구역 밖입니다 (편대가 벽에 닿습니다)", None
         xmin, _, ymin, _ = self.world.fence_user
         c = self.center()
-        path = plan(_grid(self.world, self.res, self.inflate_m), self.res, (c[0] - xmin, c[1] - ymin),
+        path = plan(_grid(self.world, self.res, self.inflate_m, gx0 - xmin), self.res, (c[0] - xmin, c[1] - ymin),
                     (x - xmin, y - ymin))
         if path is None:
             return "경로가 없습니다", None
