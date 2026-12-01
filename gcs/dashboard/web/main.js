@@ -279,12 +279,22 @@ function syncTubes(state) {
     tubeLayer.add(mesh);
   }
 }
-function buildFence([xmin, xmax, ymin, ymax]) {
-  const pts = [[xmin, ymin], [xmax, ymin], [xmax, ymax], [xmin, ymax]].map(([x, y]) => new THREE.Vector3(x, 0.006, -y));
-  ttdLayer.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts),
-    new THREE.LineBasicMaterial({ color: color("--accent") })));
+// 편대 중심 목표가 받아들여지는 구역 (구역을 슬롯 반경 + 0.55 m 줄인 것): 목표 지정 도구를 고른 동안만 흐린 점선
+const goalAreaLayer = new THREE.Group();
+goalAreaLayer.visible = false;
+scene.add(goalAreaLayer);
+// TT-D 는 가상 시험장: 방·앵커·구역 선 대신 끝없이 이어지다 안개로 사라지는 바닥 격자
+function buildVirtualFloor(cx, cz) {
+  const size = 240;
+  for (const [div, opacity] of [[size, 0.22], [size / 5, 0.5]]) {
+    const g = new THREE.GridHelper(size, div, color("--grid"), color("--grid"));
+    g.material.transparent = true;
+    g.material.opacity = opacity;
+    g.material.depthWrite = false;
+    g.position.set(cx, 0, cz);
+    ttdLayer.add(g);
+  }
 }
-// 편대 중심 목표가 받아들여지는 구역 (구역을 슬롯 반경 + 0.55 m 줄인 것): 흐린 점선 직사각형
 function buildGoalAreas(areas) {
   areas.forEach(([xmin, xmax, ymin, ymax], f) => {
     const pts = [[xmin, ymin], [xmax, ymin], [xmax, ymax], [xmin, ymax], [xmin, ymin]]
@@ -292,37 +302,22 @@ function buildGoalAreas(areas) {
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
       new THREE.LineDashedMaterial({ color: TONE[f % TONE.length].soft, dashSize: 0.3, gapSize: 0.25, transparent: true, opacity: 0.55 }));
     line.computeLineDistances();
-    ttdLayer.add(line);
+    goalAreaLayer.add(line);
   });
-}
-function buildAnchors(anchors) {
-  const mat = new THREE.MeshBasicMaterial({ color: color("--muted") });
-  for (const a of anchors) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 10), mat);
-    m.position.set(a.x, a.z, -a.y);
-    const tag = document.createElement("div");
-    tag.className = "tag";
-    tag.textContent = `A${a.id}`;
-    const label = new CSS2DObject(tag);
-    label.position.set(0, 0.25, 0);
-    m.add(label);
-    ttdLayer.add(m);
-  }
-  const floorPts = anchors.map((a) => new THREE.Vector3(a.x, 0.005, -a.y));
-  ttdLayer.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(floorPts),
-    new THREE.LineBasicMaterial({ color: color("--muted") })));
 }
 function enterTtd(state) {
   document.body.dataset.mode = "ttd";
   wall.visible = false;
   roomEdge.visible = false;
-  buildFence(state.fence);
-  buildGoalAreas(state.goal_area ?? []);
-  buildAnchors(state.anchors);
+  floor.visible = false;
   const [xmin, xmax, ymin, ymax] = state.fence;
+  buildVirtualFloor((xmin + xmax) / 2, -(ymin + ymax) / 2);
+  buildGoalAreas(state.goal_area ?? []);
   controls.maxDistance = 80;
   controls.target.set((xmin + xmax) / 2, 0.6, -(ymin + ymax) / 2);
-  placeCamera(Math.max(xmax - xmin, ymax - ymin) * 1.6 + 4); // 구역 전체가 들어오게
+  const dist = Math.max(xmax - xmin, ymax - ymin) * 1.6 + 4;
+  placeCamera(dist); // 구역 전체가 들어오게
+  scene.fog = new THREE.Fog(scene.background, dist + 4, dist * 3); // 바닥 격자가 멀어지며 사라진다 (기체는 안개 밖)
 }
 
 // 상태 반영. 시뮬 (x, y, z) -> three (x, z, -y)
@@ -360,7 +355,7 @@ function apply(state) {
   const ttd = state.mode === "ttd";
   if (ttd && !ttdOn) enterTtd(state);
   ttdOn = ttd;
-  ui.modeText.textContent = ttd ? "TT-D 엔진" : "가상 모드";
+  ui.modeText.textContent = ttd ? "가상 시험장" : "가상 모드";
   for (const d of state.drones) {
     let g = drones.get(d.id);
     const fresh = !g;
@@ -457,6 +452,7 @@ const toolButtons = document.querySelectorAll("[data-tool]");
 function setTool(t) {
   tool = tool === t ? null : t;
   for (const b of toolButtons) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
+  goalAreaLayer.visible = ttdOn && tool === "goal";
   stage.classList.toggle("picking", !!tool);
 }
 for (const b of toolButtons) b.onclick = () => setTool(b.dataset.tool);
