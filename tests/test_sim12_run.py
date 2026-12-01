@@ -68,3 +68,12 @@ def test_keep_s_trims_old_records_but_flight_continues(build_dir):
     assert max(sim.truth_user(), key=lambda t: t[1])[1] > 3.0         # 노트북이 계속 목표를 보내서 갔다
     full = Sim12(World(), n_formations=1, out_dir=build_dir, start_centers=[(0.0, 0.0)])
     assert full.keep_s is None
+
+
+def test_two_formations_legs_are_independent(build_dir):
+    """같은 시각에 편대 둘에게 목표를 보내도 앞 편대의 구간이 바로 닫히지 않는다 (제자리 목표라 곧 도착)."""
+    sc = load_scenario(ROOT / "gcs" / "sim12" / "scenarios" / "cross.json")
+    sc["T_s"] = 25
+    sc["script"] = [{"t_s": 1.0, "formation": f, "goal": fm["start_center"]} for f, fm in enumerate(sc["formations"])]
+    r = run_one(sc, 1, True, 0.005, build_dir)
+    assert (r["legs"], r["legs_done"]) == (2, 2)
