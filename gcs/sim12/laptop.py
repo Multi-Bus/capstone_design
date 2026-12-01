@@ -103,11 +103,29 @@ class FormationLaptop:
             return None
         return [(self.goal_user[0] + sx, self.goal_user[1] + sy) for sx, sy in self.slots]
 
+    def final_ms(self, since=None, until=None):
+        """마지막 목표 (경로 끝, 또는 고정 목표) 를 처음 보낸 시각. 경로 중간 목표의 도착은 세지 않으려고 쓴다. 없으면 None."""
+        since = self.goto_ms if since is None else since
+        for ms, _, fin in self.goal_log:
+            if ms >= since and fin and (until is None or ms < until):
+                return ms
+        return None
+
+    def arrivals(self, since=None, until=None):
+        """드론마다 final_ms 이후 첫 ttd_arrived 시각 (ms). 못 찍었으면 None. 목표를 보낸 적이 없으면 모두 None."""
+        fm = self.final_ms(since, until)
+        out = []
+        for d in self.drones:
+            ev = [e[0] for e in d.ev("ttd_arrived", fm)] if fm is not None else []
+            ev = [t for t in ev if until is None or t < until]
+            out.append(ev[0] if ev else None)
+        return out
+
     @property
     def arrived(self):
         if self.fixed is None and (self.goal_user is None or not self.pf.done(self.center())):
             return False
-        return all(d.ev("ttd_arrived", self.goto_ms) for d in self.drones)
+        return all(a is not None for a in self.arrivals())
 
     def plan(self, x, y):
         """목표 (x, y) 의 6개 최종 목표를 검사하고 A* 경로를 만든다. (이유 또는 None, 경로)"""

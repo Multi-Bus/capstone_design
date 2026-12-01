@@ -46,7 +46,19 @@ def test_astar_goes_around_wall(dll_dir):
     run_until_arrived(sim, T_s=sc["T_s"])
     m = metrics.compute(sim, sim.goals_user)
     assert sum(a is not None for a in m["arrival_s"]) == 6
+    assert all(a > 20 for a in m["arrival_s"])         # 시동 호버 도착 (~0.5 s) 이 아니라 목표 도착
     assert m["arrived"] and m["contacts"] == 0 and m["obstacle_clear_min"] > 0
+
+
+def test_arrival_counts_from_goto_not_start_hover(dll_dir):
+    sim = Sim12(World(), n_formations=1, out_dir=dll_dir, start_centers=[(0.0, 0.0)])
+    assert sim.prepare()
+    assert metrics.compute(sim, sim.goals_user)["arrived"] is None      # goto 를 보낸 적 없음
+    assert sim.goto(0, 0.0, 7.0) is None
+    for _ in range(int(6 / sim.dt)):                    # 7 m 는 6 s 에 못 간다
+        sim.step()
+    m = metrics.compute(sim, sim.goals_user)
+    assert m["arrived"] is False and all(a is None for a in m["arrival_s"])
 
 
 def test_goal_inside_obstacle_refused(dll_dir):

@@ -76,16 +76,16 @@ def run_one(sc, seed, cross, loss, out_dir):
             if legs and legs[-1]["stop"] is None:
                 _close(sim, legs[-1], sim.sw.now)
             goals = [tuple(q) for q in item["goals"]] if "goals" in item else (sim.goals_user if why is None else None)
-            legs.append({"start": sim.sw.now, "ok": why is None, "goals": goals, "stop": None, "near": False})
+            legs.append({"start": sim.sw.now, "ok": why is None, "goals": goals, "stop": None, "near": False,
+                         "f": item.get("formation", 0)})
         sim.step()
     if legs and legs[-1]["stop"] is None:
         _close(sim, legs[-1], sim.sw.now)
     for _ in pending:
-        legs.append({"start": None, "ok": False, "goals": None, "stop": None, "near": False})
+        legs.append({"start": None, "ok": False, "goals": None, "stop": None, "near": False, "f": 0})
     legs_done = 0
     for leg in legs:
-        if leg["ok"] and all(any(leg["start"] <= e[0] < leg["stop"] for e in d.ev("ttd_arrived", leg["start"]))
-                             for d in sim.sw.drones):
+        if leg["ok"] and all(a is not None for a in sim.laptops[leg["f"]].arrivals(leg["start"], leg["stop"])):
             legs_done += 1
 
     m = metrics.compute(sim, sim.goals_user, since_ms=t0)

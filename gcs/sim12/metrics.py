@@ -75,13 +75,17 @@ def compute(sim, goals_user=None, since_ms=0):
     contacts = sum(count_events(v, CONTACT_M) for v in pair_series.values())
     safety = sum(count_events(v, SAFETY_M) for v in pair_series.values())
 
-    arrival = []
-    for d in sw.drones:
-        ev = d.ev("ttd_arrived", since_ms)
-        st = d.ev("ttd_start", since_ms)
-        t0 = st[0][0] if st else None
-        arrival.append(round((ev[0][0] - t0) / 1000, 2) if ev and t0 is not None else None)
-    arrived = all(a is not None for a in arrival)
+    arrival = [None] * n          # 마지막 goto 부터 도착까지 (s)
+    issued = []                   # goto 를 보낸 편대의 도착 여부
+    for f, lp in enumerate(sim.laptops):
+        if lp.goal_user is None and lp.fixed is None:
+            continue
+        arr = lp.arrivals()
+        for k, ms in enumerate(arr):
+            if ms is not None:
+                arrival[f * len(lp.drones) + k] = round((ms - lp.goto_ms) / 1000, 2)
+        issued.append(lp.arrived)
+    arrived = all(issued) if issued else None
     for d in sw.drones:
         for ms, p in d.tlines:
             if ms >= since_ms:
@@ -101,7 +105,7 @@ def compute(sim, goals_user=None, since_ms=0):
         "min_center_inter": min(inter) if inter else None,
         "contacts": contacts,
         "safety_violations": safety,
-        "deadlock": (not arrived) and speed_end < DEADLOCK_V,
+        "deadlock": arrived is False and speed_end < DEADLOCK_V,
         "formation_err_mean": sum(ferr) / len(ferr) if ferr else None,
         "formation_err_max": max(ferr) if ferr else None,
         "recovery_s": max((recovery_s(v) for v in ferr_series.values()), default=0.0),
