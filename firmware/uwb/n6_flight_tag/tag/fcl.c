@@ -11,13 +11,16 @@
 enum {
     MAV_V1 = 0xFE, MAV_V2 = 0xFD,
     MSG_HEARTBEAT = 0, MSG_ATTITUDE = 30, MSG_LOCAL_POSITION_NED = 32, MSG_COMMAND_LONG = 76, MSG_COMMAND_ACK = 77,
-    MSG_SET_POSITION_TARGET_LOCAL_NED = 84, MSG_DISTANCE_SENSOR = 132,
+    MSG_SET_POSITION_TARGET_LOCAL_NED = 84,
+    MSG_SYS_STATUS = 1, MSG_OPTICAL_FLOW = 100, MSG_DISTANCE_SENSOR = 132,
     CRC_HEARTBEAT = 50, CRC_ATTITUDE = 39, CRC_LOCAL_POSITION_NED = 185, CRC_COMMAND_LONG = 152, CRC_COMMAND_ACK = 143,
-    CRC_SET_POSITION_TARGET = 143, CRC_DISTANCE_SENSOR = 85,
+    CRC_SET_POSITION_TARGET = 143, CRC_SYS_STATUS = 124, CRC_OPTICAL_FLOW = 175, CRC_DISTANCE_SENSOR = 85,
     CMD_DO_SET_MODE = 176, CMD_COMPONENT_ARM_DISARM = 400, CMD_SET_MESSAGE_INTERVAL = 511,
     FORCE_DISARM_MAGIC = 21196,    /* ARM_DISARM 의 param2: 공중이어도 끈다 (팀 link_failsafe.h 와 같음) */
     SENSOR_ROTATION_DOWN = 25,     /* MAV_SENSOR_ROTATION_PITCH_270 = RNGFND1_ORIENT 25 */
-    RANGE_INTERVAL_US = 200000,    /* 5 Hz: n6_fly 가 요청하는 값과 같게 해서 서로 덮어써도 바뀌지 않게 */
+    /* 노트북도 같은 포트에 간격을 요청해서 보드의 요청을 덮어쓴다. 기록 빈도를 지키려고 자세, 거리 센서, 광류,
+     * 배터리는 가끔 다시 요청한다 (위치는 아래 SLOW_POSITIONS 가 맡는다). 노트북으로 넘기는 양은 따로 줄인다 */
+    REASSERT_MS = 10000,
     MAV_FRAME_BODY_NED = 8,
     /* 위치와 가속도, 기수 방향은 무시하고 속도와 회전 속도(0)만 쓴다 -> 기수 방향이 그대로 유지된다 */
     TYPE_MASK_VELOCITY = 0x0007 | 0x01C0 | 0x0400,
@@ -30,6 +33,7 @@ enum {
     SLOW_POSITIONS = 3,            /* 위치 값이 이만큼 이어서 늦게 오면 50 Hz 를 다시 요청 */
     STOP_REPEATS = 5, LAND_REPEATS = 3, REPEAT_MS = 100,
     LINES = 16, LINE_MAX = 150,    /* v3.4: 8 -> 16 (제어 G 줄이 프레임마다 더해짐) */
+    LOG_LINE_SPARE = LINES / 2,    /* 기록만 하는 A, O, B, H, M 줄은 줄 고리에 이만큼 넘게 비어 있을 때만 */
     READY_FRAMES = 100,            /* 시작 이만큼 전부터 "준비됨"을 본다 */
     /* UWB 위치 (tagf-v3.3, fcl.h 의 6) */
     MSG_DEBUG_FLOAT_ARRAY = 350, CRC_DEBUG_FLOAT_ARRAY = 232,
@@ -193,6 +197,14 @@ static const struct { const struct seg *segs; uint8_t count; } scripts[FCL_SCRIP
 };
 _Static_assert(sizeof(script_6) / sizeof(script_6[0]) == 2U * FCL_SQUARE_CORNERS, "네모는 변마다 두 줄");
 
+/* 보드가 따로 요청해 기록하는 메시지 (위치와 자세는 아래 g 에서 따로 다룬다) */
+enum { EXTRA_RANGE, EXTRA_FLOW, EXTRA_POWER, EXTRAS };
+static const struct { uint8_t msg; uint32_t interval_us; uint16_t ble_ms; } extra_cfg[EXTRAS] = {
+    { MSG_DISTANCE_SENSOR, 50000, 190 },   /* 20 Hz 기록, 노트북에는 5 Hz 까지 (n6_fly.py --floor-height 가 쓴다) */
+    { MSG_OPTICAL_FLOW, 50000, 490 },      /* 20 Hz 기록 */
+    { MSG_SYS_STATUS, 500000, 490 },       /* 2 Hz 기록 (배터리 전압) */
+};
+
 static struct {
     uint8_t id;
     uint32_t frame_us;
@@ -204,14 +216,16 @@ static struct {
     bool fc_seen, armed, have_position, have_attitude, position_new;
     uint32_t heartbeat_ms, mode, position_ms, attitude_ms, request_position_ms, request_attitude_ms;
     float x, y, z, vx, vy, vz, roll, pitch, yaw;
-    uint32_t ble_position_ms, ble_attitude_ms, ble_range_ms;
+    uint32_t ble_position_ms, ble_attitude_ms;
+    uint32_t position_fc_ms, attitude_fc_ms;    /* 비행 제어기의 time_boot_ms (FC 로그와 맞출 때) */
+    struct { bool have; uint32_t rx_ms, request_ms, ble_ms; } extra[EXTRAS];
     uint8_t slow_positions;        /* 요청한 간격보다 늦게 온 위치 값이 이어진 수 */
     bool in_land;                  /* FC 가 LAND + 시동 (HEARTBEAT 로 본 것) */
     uint32_t land_since_ms;        /* 지금의 LAND + 시동이 시작된 때 (FC 가 바뀐 때부터 센다) */
     /* 아래 거리 센서 */
     bool have_range;
     uint16_t range_cm, range_max_cm, range_min_cm;
-    uint32_t range_ms, request_range_ms;
+    uint32_t range_ms;
     /* 노트북 링크 (fcl.h 의 5) */
     bool gcs_seen, gcs_lost;
     uint32_t gcs_heartbeat_ms, gcs_command_ms, gcs_lands, gcs_disarms;
@@ -595,6 +609,98 @@ static void send_land(void)
 
 static void tg_land(const char *why, long a, long b, uint32_t now_ms);
 
+static uint32_t get_u32(const uint8_t *in)
+{
+    return (uint32_t)in[0] | ((uint32_t)in[1] << 8) | ((uint32_t)in[2] << 16) | ((uint32_t)in[3] << 24);
+}
+
+static uint16_t get_u16(const uint8_t *in)
+{
+    return (uint16_t)(in[0] | (in[1] << 8));
+}
+
+/* 기록용: 값 x 1000 을 정수로. 무한대, NaN, 아주 큰 값은 0 (기록 줄이 깨지지 않게) */
+static long milli(float value)
+{
+    return (value > -2.0e6f && value < 2.0e6f) ? (long)(value * 1000.0f) : 0L;
+}
+
+/* 기록만 하는 줄 자리. 제어 줄(G, E 등)이 밀리지 않게, 자리가 모자라면 버리고 센다 */
+static char *log_slot(void)
+{
+    char *line = line_slot_spare(LOG_LINE_SPARE);
+    if (line == NULL) {
+        ++g.lines_dropped;
+    }
+    return line;
+}
+
+/* 기록하는 메시지 (거리 센서, 광류, 배터리). 노트북으로 넘길지 돌려준다 */
+static bool on_extra(unsigned which, const uint8_t *p, uint32_t now_ms)
+{
+    char *line = log_slot();
+    if (line != NULL) {
+        if (which == EXTRA_RANGE) {
+            snprintf(line, LINE_MAX, "A,%lu,%lu,%u,%u,%u,%u,%u\r\n", (unsigned long)g.frame, (unsigned long)get_u32(p),
+                     (unsigned)get_u16(p + 8), (unsigned)get_u16(p + 4), (unsigned)get_u16(p + 6), (unsigned)p[12],
+                     (unsigned)p[38]);
+        } else if (which == EXTRA_FLOW) {
+            const uint64_t us = (uint64_t)get_u32(p) | ((uint64_t)get_u32(p + 4) << 32);
+            snprintf(line, LINE_MAX, "O,%lu,%lu,%d,%d,%ld,%ld,%ld,%u,%ld,%ld\r\n", (unsigned long)g.frame,
+                     (unsigned long)(us / 1000U), (int)(int16_t)get_u16(p + 20), (int)(int16_t)get_u16(p + 22),
+                     milli(get_float(p + 8)), milli(get_float(p + 12)), milli(get_float(p + 16)), (unsigned)p[25],
+                     milli(get_float(p + 26)), milli(get_float(p + 30)));
+        } else {
+            snprintf(line, LINE_MAX, "B,%lu,%u,%d,%d,%u,%u\r\n", (unsigned long)g.frame, (unsigned)get_u16(p + 14),
+                     (int)(int16_t)get_u16(p + 16), (int)(int8_t)p[30], (unsigned)get_u16(p + 12),
+                     (unsigned)get_u16(p + 18));
+        }
+    }
+    g.extra[which].have = true;
+    g.extra[which].rx_ms = now_ms;
+    /* 태그 모드: 노트북은 상태 메시지로 본다. 1 Hz 만 넘긴다 */
+    const uint32_t every = tg.tag_mode ? (uint32_t)TG_BLE_POSITION_MS : (uint32_t)extra_cfg[which].ble_ms;
+    if ((uint32_t)(now_ms - g.extra[which].ble_ms) < every) {
+        return false;
+    }
+    g.extra[which].ble_ms = now_ms;
+    return true;
+}
+
+/* 노트북이 비행 제어기에 보낸 목표와 명령을 기록한다 (중계는 그대로). 줄 머리 H: G 는 제어 줄이 쓴다 */
+static void on_gcs_message(const uint8_t *frame)
+{
+    const bool v2 = frame[0] == MAV_V2;
+    const unsigned head = v2 ? 10U : 6U, length = frame[1];
+    const uint32_t message = v2 ? (uint32_t)frame[7] | ((uint32_t)frame[8] << 8) | ((uint32_t)frame[9] << 16) : frame[5];
+    if (message != MSG_SET_POSITION_TARGET_LOCAL_NED && message != MSG_COMMAND_LONG) {
+        return;
+    }
+    const uint16_t crc = crc_of(frame + 1, head - 1U + length,
+                                message == MSG_COMMAND_LONG ? CRC_COMMAND_LONG : CRC_SET_POSITION_TARGET);
+    if (frame[head + length] != (uint8_t)crc || frame[head + length + 1U] != (uint8_t)(crc >> 8)) {
+        return;
+    }
+    uint8_t p[64] = { 0 };
+    memcpy(p, frame + head, length < sizeof(p) ? length : sizeof(p));
+    const uint8_t src = frame[v2 ? 5 : 3];
+    char *line = log_slot();
+    if (line == NULL) {
+        return;
+    }
+    if (message == MSG_SET_POSITION_TARGET_LOCAL_NED) {
+        snprintf(line, LINE_MAX, "H,%lu,%u,%lu,%u,%04X,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld\r\n", (unsigned long)g.frame,
+                 (unsigned)src, (unsigned long)get_u32(p), (unsigned)p[52], (unsigned)get_u16(p + 48),
+                 milli(get_float(p + 4)), milli(get_float(p + 8)), milli(get_float(p + 12)), milli(get_float(p + 16)),
+                 milli(get_float(p + 20)), milli(get_float(p + 24)), milli(get_float(p + 40) * 57.29578f) / 10,
+                 milli(get_float(p + 44) * 57.29578f) / 10);
+    } else {
+        snprintf(line, LINE_MAX, "M,%lu,%u,%u,%ld,%ld,%ld,%ld,%ld,%ld,%ld\r\n", (unsigned long)g.frame, (unsigned)src,
+                 (unsigned)get_u16(p + 28), milli(get_float(p)), milli(get_float(p + 4)), milli(get_float(p + 8)),
+                 milli(get_float(p + 12)), milli(get_float(p + 16)), milli(get_float(p + 20)), milli(get_float(p + 24)));
+    }
+}
+
 /* 비행 제어기에서 온 메시지 하나. 노트북으로 넘길지 돌려준다 */
 static bool on_fc_message(const uint8_t *frame, unsigned total, uint32_t now_ms)
 {
@@ -610,13 +716,15 @@ static bool on_fc_message(const uint8_t *frame, unsigned total, uint32_t now_ms)
     case MSG_LOCAL_POSITION_NED: extra = CRC_LOCAL_POSITION_NED; break;
     case MSG_COMMAND_ACK: extra = CRC_COMMAND_ACK; break;
     case MSG_DISTANCE_SENSOR: extra = CRC_DISTANCE_SENSOR; break;
+    case MSG_SYS_STATUS: extra = CRC_SYS_STATUS; break;
+    case MSG_OPTICAL_FLOW: extra = CRC_OPTICAL_FLOW; break;
     default: return true;
     }
     const uint16_t crc = crc_of(frame + 1, head - 1U + length, extra);
     if (frame[head + length] != (uint8_t)crc || frame[head + length + 1U] != (uint8_t)(crc >> 8)) {
         return true; /* 깨진 것은 읽지 않고 그대로 넘긴다(받는 쪽이 버린다) */
     }
-    uint8_t p[32] = { 0 };   /* MAVLink 2 는 끝의 0 을 잘라 보낸다. 0 으로 채워 읽는다 */
+    uint8_t p[64] = { 0 };   /* MAVLink 2 는 끝의 0 을 잘라 보낸다. 0 으로 채워 읽는다 */
     memcpy(p, frame + head, length < sizeof(p) ? length : sizeof(p));
     if (message == MSG_HEARTBEAT) {
         if (compid == MAV_COMP_AUTOPILOT && p[4] != MAV_TYPE_GCS) {
@@ -647,8 +755,11 @@ static bool on_fc_message(const uint8_t *frame, unsigned total, uint32_t now_ms)
         }
         return true;
     }
+    if (message == MSG_SYS_STATUS || message == MSG_OPTICAL_FLOW) {
+        return on_extra(message == MSG_SYS_STATUS ? EXTRA_POWER : EXTRA_FLOW, p, now_ms);
+    }
     if (message == MSG_DISTANCE_SENSOR) {
-        /* [4..5] min, [6..7] max, [8..9] current (cm), [12] orientation. 노트북 쪽으로는 그대로 넘긴다 (n6_fly 도 5 Hz) */
+        /* [4..5] min, [6..7] max, [8..9] current (cm), [12] orientation. 노트북 쪽으로는 5 Hz 까지 (on_extra) */
         if (p[12] == SENSOR_ROTATION_DOWN) {
             g.range_min_cm = (uint16_t)(p[4] | (p[5] << 8));
             g.range_max_cm = (uint16_t)(p[6] | (p[7] << 8));
@@ -656,13 +767,7 @@ static bool on_fc_message(const uint8_t *frame, unsigned total, uint32_t now_ms)
             g.have_range = true;
             g.range_ms = now_ms;
         }
-        if (tg.tag_mode) {                 /* 태그 모드: 노트북은 높이를 상태 메시지로 본다. 1 Hz 만 넘긴다 */
-            if ((uint32_t)(now_ms - g.ble_range_ms) < (uint32_t)TG_BLE_POSITION_MS) {
-                return false;
-            }
-            g.ble_range_ms = now_ms;
-        }
-        return true;
+        return on_extra(EXTRA_RANGE, p, now_ms);
     }
     if (message == MSG_LOCAL_POSITION_NED) {
         /* n6_fly 는 연결할 때 스트림을 끄고 위치를 5 Hz 로 다시 정한다. 같은 포트라 보드의 50 Hz 요청이 덮어써져
@@ -681,6 +786,7 @@ static bool on_fc_message(const uint8_t *frame, unsigned total, uint32_t now_ms)
                 return true;     /* 숫자가 아닌 값(NaN, inf)이 있으면 쓰지 않는다 (위치가 늦는 것으로 다뤄진다) */
             }
         }
+        g.position_fc_ms = get_u32(p);
         g.x = v[0];
         g.y = v[1];
         g.z = v[2];
@@ -700,6 +806,7 @@ static bool on_fc_message(const uint8_t *frame, unsigned total, uint32_t now_ms)
         if (!isfinite(get_float(p + 4)) || !isfinite(get_float(p + 8)) || !isfinite(get_float(p + 12))) {
             return true;
         }
+        g.attitude_fc_ms = get_u32(p);
         g.roll = get_float(p + 4);
         g.pitch = get_float(p + 8);
         g.yaw = get_float(p + 12);
@@ -2343,9 +2450,11 @@ static bool on_ble_message(const uint8_t *frame, uint32_t now_ms)
 void fcl_from_ble(const uint8_t *data, unsigned length, uint32_t now_ms)
 {
     for (unsigned i = 0; i < length; ++i) {
-        if (feed(&g.from_ble, data[i], now_ms) && on_ble_message(g.from_ble.data, now_ms) &&
-            !g.io.to_fc(g.from_ble.data, g.from_ble.need)) {
-            ++g.fc_dropped;
+        if (feed(&g.from_ble, data[i], now_ms) && on_ble_message(g.from_ble.data, now_ms)) {
+            if (!g.io.to_fc(g.from_ble.data, g.from_ble.need)) {
+                ++g.fc_dropped;
+            }
+            on_gcs_message(g.from_ble.data);
         }
     }
 }
@@ -2935,11 +3044,11 @@ static void emit_state_line(bool sent, uint32_t now_ms)
     } else {
         n += snprintf(line + n, (size_t)(LINE_MAX - n), ",,,");
     }
-    snprintf(line + n, (size_t)(LINE_MAX - n), "%ld,%ld,%lu,%u,%u,%u,%d,%d,%u\r\n",
+    snprintf(line + n, (size_t)(LINE_MAX - n), "%ld,%ld,%lu,%u,%u,%u,%d,%d,%u,%lu,%lu\r\n",
              g.have_position ? (long)(uint32_t)(now_ms - g.position_ms) : -1L,
              g.have_attitude ? (long)(uint32_t)(now_ms - g.attitude_ms) : -1L, (unsigned long)g.mode,
              (unsigned)g.armed, (unsigned)g.state, (unsigned)g.row, 10 * (int)g.command_vx, 10 * (int)g.command_vy,
-             (unsigned)sent);
+             (unsigned)sent, (unsigned long)g.position_fc_ms, (unsigned long)g.attitude_fc_ms);
 }
 
 void fcl_control(uint32_t frame, const struct uwbf_control *ctl, bool log_ok, uint32_t now_ms)
@@ -3108,6 +3217,9 @@ void fcl_tick(uint32_t now_ms)
     if (g.fc_seen && !hb_ok) {
         g.fc_seen = false;
         g.have_position = g.have_attitude = false;
+        for (unsigned i = 0; i < EXTRAS; ++i) {
+            g.extra[i].have = false;
+        }
         event("fc_lost", 0, 0);
     }
     /* 위치와 자세가 안 오면 다시 요청한다 (노트북이 스트림을 껐다 켜면 요청이 지워진다) */
@@ -3122,15 +3234,21 @@ void fcl_tick(uint32_t now_ms)
             g.request_position_ms = now_ms;
             send_command(CMD_SET_MESSAGE_INTERVAL, (float)MSG_LOCAL_POSITION_NED, (float)POSITION_INTERVAL_US);
         }
-        if ((!g.have_attitude || (uint32_t)(now_ms - g.attitude_ms) > REQUEST_AFTER_MS) &&
+        if ((!g.have_attitude || (uint32_t)(now_ms - g.attitude_ms) > REQUEST_AFTER_MS ||
+             (uint32_t)(now_ms - g.request_attitude_ms) > REASSERT_MS) &&
             (uint32_t)(now_ms - g.request_attitude_ms) > REQUEST_EVERY_MS) {
             g.request_attitude_ms = now_ms;
             send_command(CMD_SET_MESSAGE_INTERVAL, (float)MSG_ATTITUDE, (float)ATTITUDE_INTERVAL_US);
         }
-        if ((!g.have_range || (uint32_t)(now_ms - g.range_ms) > REQUEST_AFTER_MS) &&
-            (uint32_t)(now_ms - g.request_range_ms) > REQUEST_EVERY_MS) {
-            g.request_range_ms = now_ms;
-            send_command(CMD_SET_MESSAGE_INTERVAL, (float)MSG_DISTANCE_SENSOR, (float)RANGE_INTERVAL_US);
+        /* 기록용 메시지: 한 tick 에 하나만 요청한다 (FC 쪽 UART 에 몰리지 않게) */
+        for (unsigned i = 0; i < EXTRAS; ++i) {
+            const uint32_t since = now_ms - g.extra[i].request_ms;
+            if ((!g.extra[i].have || (uint32_t)(now_ms - g.extra[i].rx_ms) > REQUEST_AFTER_MS || since > REASSERT_MS) &&
+                since > REQUEST_EVERY_MS) {
+                g.extra[i].request_ms = now_ms;
+                send_command(CMD_SET_MESSAGE_INTERVAL, (float)extra_cfg[i].msg, (float)extra_cfg[i].interval_us);
+                break;
+            }
         }
     }
     gcs_watch(now_ms);
@@ -3208,7 +3326,10 @@ void fcl_init(uint8_t tag_id, uint32_t frame_us, const struct fcl_io *io)
     g.fc_compid = MAV_COMP_AUTOPILOT;
     g.mode = 0xFFFFFFFFUL;
     /* 첫 요청은 HEARTBEAT 를 보자마자 나가게 */
-    g.request_position_ms = g.request_attitude_ms = g.request_range_ms = 0U - (uint32_t)REQUEST_EVERY_MS - 1U;
+    g.request_position_ms = g.request_attitude_ms = 0U - (uint32_t)REQUEST_EVERY_MS - 1U;
+    for (unsigned i = 0; i < EXTRAS; ++i) {
+        g.extra[i].request_ms = 0U - (uint32_t)REQUEST_EVERY_MS - 1U;
+    }
     g.gcs_command_ms = 0U - (uint32_t)FCL_GCS_RESEND_MS - 1U;
     g.uwb_ble_ms = 0U - (uint32_t)UWB_NOCONF_MS - 1U;
     upos_reset();
