@@ -17,13 +17,14 @@
     <p class="brand">MULTIVERSE</p>
     <h1 id="formation">대기</h1>
     <p id="summary">서버 연결 중</p>
+    <p id="ttd-info" hidden></p>
   </header>
 
   <div id="status" class="pill">
     <span id="link" class="dot"></span>
     <span id="link-text">연결 중</span>
     <span class="rule"></span>
-    <span>가상 모드</span>
+    <span id="mode-text">가상 모드</span>
   </div>
 
   <aside id="fleet" aria-label="기체 상태">
@@ -32,7 +33,15 @@
   </aside>
 
   <nav id="dock" aria-label="편대 명령">
-    <div class="group" role="group" aria-label="편대 형태">
+    <div id="pick" class="ttd-only" role="group" aria-label="TT-D 편대" hidden>
+      <div class="group" role="group" aria-label="편대 고르기">
+        <button data-select-formation="0" aria-pressed="true" title="A 편대에 목표 주기">A 편대</button>
+        <button data-select-formation="1" aria-pressed="false" title="B 편대에 목표 주기">B 편대</button>
+      </div>
+      <button id="cross" aria-pressed="false" title="편대 사이 메시지 전달 켜기/끄기">편대 간 전달</button>
+      <span class="divider"></span>
+    </div>
+    <div class="group virtual-only" role="group" aria-label="편대 형태">
       <button data-formation="line" title="일렬 (1)">
         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M128,96a32,32,0,1,0,32,32A32,32,0,0,0,128,96Zm0,48a16,16,0,1,1,16-16A16,16,0,0,1,128,144ZM48,96a32,32,0,1,0,32,32A32,32,0,0,0,48,96Zm0,48a16,16,0,1,1,16-16A16,16,0,0,1,48,144ZM208,96a32,32,0,1,0,32,32A32,32,0,0,0,208,96Zm0,48a16,16,0,1,1,16-16A16,16,0,0,1,208,144Z"/></svg>
         일렬
@@ -46,7 +55,7 @@
         원
       </button>
     </div>
-    <span class="divider"></span>
+    <span class="divider virtual-only"></span>
     <div class="group" role="group" aria-label="비행 명령">
       <button data-cmd="start" class="primary" title="시작 (S)">
         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z"/></svg>
@@ -56,7 +65,7 @@
         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z"/></svg>
         중지
       </button>
-      <button data-cmd="home" title="복귀 (H)">
+      <button data-cmd="home" class="virtual-only" title="복귀 (H)">
         <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M240,208H224V136l2.34,2.34A8,8,0,0,0,237.66,127L139.31,28.68a16,16,0,0,0-22.62,0L18.34,127a8,8,0,0,0,11.32,11.31L32,136v72H16a8,8,0,0,0,0,16H240a8,8,0,0,0,0-16ZM48,120l80-80,80,80v88H160V152a8,8,0,0,0-8-8H104a8,8,0,0,0-8,8v56H48Zm96,88H112V160h32Z"/></svg>
         복귀
       </button>

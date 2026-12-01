@@ -26,6 +26,7 @@ _run_ids = itertools.count()
 
 class Sim12:
     dt = 0.02
+    mode = "ttd"
 
     def __init__(self, world, n_formations=1, seed=1, loss=0.005, uwb_profile="flight_20261201",
                  plant="params/plant_20261201.json", cross=True, out_dir=None, start_centers=None):
@@ -60,14 +61,44 @@ class Sim12:
     def _slots(self, f):
         return SLOTS_A_USER if f == 0 else SLOTS_B_USER
 
-    def prepare(self, start_centers_user=None):
-        """Swarm 을 만들고 시동 -> 장애물 (op 11) -> 목표 = 지금 자리 (op 13, op 3). 모든 ACK 가 0 이면 True."""
-        centers = list(start_centers_user or self.start_centers)
-        starts_user = []
+    def _start_positions(self, centers):
+        """편대마다 출발 중심 + 슬롯 = 드론 순서의 사용자 좌표."""
+        out = []
         for f in range(self.nf):
             cx, cy = centers[f]
             for sx, sy in self._slots(f):
-                starts_user.append((cx + sx, cy + sy))
+                out.append((cx + sx, cy + sy))
+        return out
+
+    def start(self):
+        """출발 자리에서 시동한다. 떠 있으면 무시하고, 착륙해 있으면 다시 만든다. 실패하면 이유 문자열."""
+        if self.sw is not None and any(d.fc.airborne() for d in self.sw.drones):
+            return None
+        return None if self.prepare() else "시동 준비가 안 됐습니다"
+
+    def stop(self):
+        """모두 그 자리에서 착륙 (op 5, a = 0). 노트북은 더 목표를 보내지 않는다."""
+        if self.sw is None:
+            return
+        for d in self.sw.drones:
+            d.tg(5, 0.0)
+        for lp in self.laptops:
+            lp.goal_user, lp.fixed, lp.path_user = None, None, []
+        self._update_goals()
+
+    def set_cross(self, on):
+        """편대 사이 전달 켜기/끄기. 편대가 하나면 쓸 수 없고, 떠 있는 동안에도 안 된다. 거부면 이유 문자열."""
+        if self.nf == 1:
+            return "편대가 하나입니다"
+        if self.sw is not None and any(d.fc.airborne() for d in self.sw.drones):
+            return "착지한 뒤에 바꿀 수 있습니다"
+        self.cross = bool(on)
+        return None
+
+    def prepare(self, start_centers_user=None):
+        """Swarm 을 만들고 시동 -> 장애물 (op 11) -> 목표 = 지금 자리 (op 13, op 3). 모든 ACK 가 0 이면 True."""
+        centers = list(start_centers_user or self.start_centers)
+        starts_user = self._start_positions(centers)
         starts = [user_to_map(q) for q in starts_user]
         self.starts_user = starts_user
         run_dir = self.out_dir / f"run{next(_run_ids)}"
@@ -101,6 +132,10 @@ class Sim12:
         return self.ready
 
     def step(self):
+        if self.sw is None:               # 시동 전: 시간만 간다 (웹 루프가 멈추지 않게)
+            self.k += 1
+            self.t = self.k * self.dt
+            return
         self.sw.run(20)
         self.k += 1
         self.t = self.k * self.dt
@@ -209,16 +244,27 @@ class Sim12:
                     break
         return out
 
-    def state(self):
-        drones = []
+    def _ground_state(self):
+        """시동 전: 출발 자리에 지상 상태로 놓인 기체 (fc 가 없다)."""
+        return [{"id": i + 1, "x": x, "y": y, "z": 0.0, "phase": "ground", "formation_id": self.formation_of(i),
+                 "roll": 0.0, "pitch": 0.0, "avoiding": False}
+                for i, (x, y) in enumerate(self._start_positions(self.start_centers))]
+
+    def _flight_state(self):
+        out = []
         for i, d in enumerate(self.sw.drones):
             x, y = map_to_user(d.fc.truth_map())
             b = self._binding(d)
             tilt = d.fc.tilt() if hasattr(d.fc, "tilt") else (0.0, 0.0)
-            drones.append({"id": i + 1, "x": x, "y": y, "z": d.fc.alt,
-                           "phase": "hover" if d.fc.airborne() else "ground",
-                           "formation_id": self.formation_of(i), "roll": tilt[0], "pitch": tilt[1],
-                           "avoiding": b in ("tube1", "nbr")})
+            out.append({"id": i + 1, "x": x, "y": y, "z": d.fc.alt,
+                        "phase": "hover" if d.fc.airborne() else "ground",
+                        "formation_id": self.formation_of(i), "roll": tilt[0], "pitch": tilt[1],
+                        "avoiding": b in ("tube1", "nbr")})
+        return out
+
+    def state(self):
+        flying = self.sw is not None
+        drones = self._flight_state() if flying else self._ground_state()
         pts = [(d["x"], d["y"]) for d in drones]
         pairs = [(math.dist(pts[i], pts[j]), i, j) for i in range(self.n) for j in range(i + 1, self.n)]
         min_pair = None
@@ -226,13 +272,15 @@ class Sim12:
             dd, i, j = min(pairs)
             min_pair = [i + 1, j + 1, dd]
         xmin, xmax, ymin, ymax = self.world.fence_user
-        return {"mode": "sim12", "t": round(self.t, 3), "cross": self.cross,
+        return {"mode": self.mode, "t": round(self.t, 3), "cross": self.cross,
                 "speed_factor": self._speed_factor(),
                 "drones": drones,
                 "anchors": [{"id": k, "x": x, "y": y, "z": z} for k, (x, y, z) in self.world.anchors_user.items()],
                 "fence": [xmin, xmax, ymin, ymax],
                 "obstacles": [{"x": x, "y": y, "r": r} for x, y, r in self.world.obstacles],
                 "goals": self.goals_user,
+                "goal_users": [lp.goal_user for lp in self.laptops],
                 "paths": [lp.path_user for lp in self.laptops],
-                "tubes": self._tubes(),
+                "c_refs": [lp.c_ref_user for lp in self.laptops],
+                "tubes": self._tubes() if flying else [],
                 "min_pair": min_pair}

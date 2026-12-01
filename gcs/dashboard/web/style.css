@@ -26,6 +26,11 @@
   --muted: #8ea6d4;
   --ok: #2ecc71;
   --lost: #e74c3c;
+  --f0: #3f74e0;       /* TT-D 편대 A (파랑 계열) */
+  --f0-soft: #9dbcf5;
+  --f1: #f0883e;       /* TT-D 편대 B (주황 계열) */
+  --f1-soft: #ffc898;
+  --warn: #ffb020;     /* TT-D 회피 중인 기체 */
   --r-panel: 14px;
   --r-control: 10px;
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
@@ -47,6 +52,7 @@ html, body {
 }
 
 p, h1, ol { margin: 0; }
+[hidden] { display: none !important; }
 
 #stage { position: fixed; inset: 0; }
 
@@ -74,6 +80,12 @@ p, h1, ol { margin: 0; }
   margin-top: 6px;
   color: var(--muted);
   font-size: 15px;
+}
+#ttd-info {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 오른쪽 위: 연결과 모드 */
@@ -138,6 +150,9 @@ p, h1, ol { margin: 0; }
 }
 .group { display: flex; gap: 6px; }
 .divider { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--line); }
+#pick { display: flex; align-items: center; gap: 10px; }
+/* TT-D 에서는 가상 모드 전용 명령(편대 형태, 복귀)을 숨긴다 */
+body[data-mode="ttd"] .virtual-only { display: none; }
 
 button {
   display: inline-flex;
