@@ -35,6 +35,7 @@ def test_cli_writes_rows(tmp_path):
     assert len(rows) == 2
     assert {"contacts", "formation_err_max", "seed", "plant_sha"} <= set(rows[0])
     assert (tmp_path / "summary.md").exists()
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["runs.csv", "summary.md"]   # DLL 복사본은 --out 에 남지 않는다
 
 
 def test_goto_each_rejects_goal_outside_fence(build_dir):

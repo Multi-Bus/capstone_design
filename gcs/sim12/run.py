@@ -1,6 +1,7 @@
 """배치 실행 (sim12 Task 6): 장면 하나를 시드 x 교차 x 손실 조건으로 돌려 runs.csv 와 summary.md 를 쓴다.
 
-사용: python -m gcs.sim12.run <scenario.json> --seeds 1-10 --out <dir> [--cross on|off|both] [--loss 0,0.005] [--T-s 60]
+사용: python -m gcs.sim12.run <scenario.json> --seeds 1-10 --out <dir> [--cross on|off|both] [--loss 0,0.005] [--T-s 60] [--work-dir <dir>]
+--out 에는 runs.csv 와 summary.md 만 쓴다. DLL 빌드와 실행별 기체 복사본은 --work-dir (기본: 임시 폴더) 에 둔다.
 
 장면의 script 는 sim 시간 t_s (시동 완료 시점부터) 에 한 번씩 실행한다. goals 가 있으면 드론마다 고정 목표 (goto_each),
 goal 이 있으면 편대 중심 목표 (goto). script 가 없으면 formations 의 goal 을 0 s 에 보낸다.
@@ -11,6 +12,7 @@ import csv
 import hashlib
 import math
 import sys
+import tempfile
 from pathlib import Path
 
 from . import metrics
@@ -56,12 +58,12 @@ def _close(sim, leg, stop):
     leg["near"] = bool(leg["ok"]) and _near(sim, leg["f"], leg["goals"])
 
 
-def run_one(sc, seed, cross, loss, out_dir):
+def run_one(sc, seed, cross, loss, work_dir):
     """장면 dict 하나를 돌려 결과 dict 를 돌려준다 (벽시계 시간은 쓰지 않는다)."""
     world = World(s=sc["s"], inset=sc.get("inset", 1.0), obstacles=sc["obstacles"], fence_user=sc.get("fence_user"))
     centers = _centers(sc)
     sim = Sim12(world, n_formations=len(centers), seed=seed, loss=loss, uwb_profile=sc["uwb_profile"],
-                cross=cross, out_dir=out_dir, start_centers=centers)
+                cross=cross, out_dir=work_dir, start_centers=centers)
     if not sim.prepare():
         raise RuntimeError(f"시동 실패 (seed {seed}, cross {cross}, loss {loss})")
     t0 = sim.sw.now
@@ -179,6 +181,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--cross", choices=["on", "off", "both"], help="기본은 장면 값")
     ap.add_argument("--loss", help="쉼표로 나열, 예: 0,0.005,0.05,0.2. 기본은 장면 값")
+    ap.add_argument("--work-dir", help="DLL 빌드와 실행별 복사본 폴더 (기본: 임시 폴더). 한 번 실행하는 동안 DLL 은 한 번만 빌드한다")
     ap.add_argument("--T-s", type=float, dest="T_s", help="시험 시간 덮어쓰기 (초)")
     a = ap.parse_args(argv)
 
@@ -189,11 +192,13 @@ def main(argv=None):
     losses = [float(x) for x in a.loss.split(",")] if a.loss else [sc["loss"]]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    work = Path(a.work_dir) if a.work_dir else Path(tempfile.mkdtemp(prefix="sim12_run_"))
+    work.mkdir(parents=True, exist_ok=True)
     rows = []
     for cross in crosses:
         for loss in losses:
             for seed in parse_seeds(a.seeds):
-                rows.append(run_one(sc, seed, cross, loss, out))
+                rows.append(run_one(sc, seed, cross, loss, work))
                 print(f"seed {seed} cross {cross} loss {loss}: legs {rows[-1]['legs_done']}/{rows[-1]['legs']}", flush=True)
     write_csv(rows, out / "runs.csv")
     write_summary(rows, out / "summary.md", sc)
