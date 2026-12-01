@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from ._tag import tm
-from .laptop import MARGIN, FormationLaptop
+from .laptop import MARGIN, FormationLaptop, goal_area
 from .plant import load_plant, make_fc_factory
 from .uwb import UwbModel, make_ranger
 from .world import (SLOTS_A_USER, SLOTS_B_USER, default_centers, map_to_user, user_to_map)
@@ -29,11 +29,12 @@ class Sim12:
     mode = "ttd"
 
     def __init__(self, world, n_formations=1, seed=1, loss=0.005, uwb_profile="flight_20261201",
-                 plant="params/plant_20261201.json", cross=True, out_dir=None, start_centers=None):
+                 plant="params/plant_20261201.json", cross=True, out_dir=None, start_centers=None, keep_s=None):
         self.world = world
         self.nf = n_formations
         self.n = PER_FORMATION * n_formations
         self.seed, self.loss, self.cross = seed, loss, cross
+        self.keep_s = keep_s       # None = 모두 보관 (배치). 숫자면 웹이 안 쓰는 옛 기록을 이만큼 (s) 만 남긴다
         self.uwb_profile = uwb_profile
         self.plant_params = load_plant(Path(plant) if Path(plant).is_absolute() else HERE / plant)
         self.start_centers = list(start_centers or default_centers(world, n_formations))
@@ -142,7 +143,30 @@ class Sim12:
         now_ms = self.sw.now
         for lp in self.laptops:
             lp.tick(now_ms)
+        if self.keep_s is not None and self.k % 50 == 0:
+            self._trim(now_ms - self.keep_s * 1000)
         self._wall.append((time.monotonic(), self.t))
+
+    def _trim(self, cutoff_ms):
+        """cutoff 보다 오래된 기록을 버린다 (긴 웹 실행에서 메모리가 커지지 않게). state() 와 노트북이 쓰는 부분은 남긴다."""
+        def cut(lst, upto=None):
+            k = 0
+            while k < len(lst) and lst[k][0] < cutoff_ms and (upto is None or k < upto):
+                k += 1
+            del lst[:k]
+            return k
+        cut(self.sw.truth)
+        for i, d in enumerate(self.sw.drones):
+            for lst in (d.tlines, d.glines, d.jlines):
+                cut(lst)
+            for lst in d.events.values():
+                cut(lst)
+            lp = self.laptops[self.formation_of(i)]
+            j = i - self.formation_of(i) * PER_FORMATION
+            lp._seen[j] -= cut(d.ble, lp._seen[j])             # 노트북이 아직 안 읽은 메시지는 남긴다
+        for lp in self.laptops:
+            cut(lp.goal_log)
+            cut(lp.rejects)
 
     def _update_goals(self):
         finals = [lp.finals_user for lp in self.laptops]
@@ -280,6 +304,7 @@ class Sim12:
                 "drones": drones,
                 "anchors": [{"id": k, "x": x, "y": y, "z": z} for k, (x, y, z) in self.world.anchors_user.items()],
                 "fence": [xmin, xmax, ymin, ymax],
+                "goal_area": [goal_area(self.world, self._slots(f)) for f in range(self.nf)],
                 "obstacles": [{"x": x, "y": y, "r": r} for x, y, r in self.world.obstacles],
                 "goals": self.goals_user,
                 "goal_users": [lp.goal_user for lp in self.laptops],

@@ -105,8 +105,11 @@ const G = {
   halo: new THREE.RingGeometry(0.2, 0.245, 40), // TT-D: 회피 중인 기체 바닥 테두리
 };
 
+const TTD_SCALE = 3; // TT-D 는 구역 전체를 멀리서 보므로 기체를 키워 몸체와 편대 색이 보이게 한다 (가상 모드는 1)
 function makeDrone(id, tone) {
   const g = new THREE.Group();
+  const S = tone ? TTD_SCALE : 1;
+  g.scale.setScalar(S);
   const body = tone ? new THREE.MeshStandardMaterial({ color: tone.body, metalness: 0.25, roughness: 0.45 }) : M.body;
   g.add(new THREE.Mesh(G.body, body));
   const canopy = new THREE.Mesh(G.canopy, body);
@@ -148,7 +151,9 @@ function makeDrone(id, tone) {
   const halo = new THREE.Mesh(G.halo, M.halo);
   halo.rotation.x = -Math.PI / 2;
   halo.visible = false;
-  Object.assign(g.userData, { target: new THREE.Vector3(), flying: false, tether, ring, halo, spin: 0 });
+  ring.scale.setScalar(S);
+  halo.scale.setScalar(S);
+  Object.assign(g.userData, { target: new THREE.Vector3(), flying: false, tether, ring, halo, spin: 0, size: S });
   scene.add(g, ring, halo);
   return g;
 }
@@ -279,6 +284,17 @@ function buildFence([xmin, xmax, ymin, ymax]) {
   ttdLayer.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts),
     new THREE.LineBasicMaterial({ color: color("--accent") })));
 }
+// 편대 중심 목표가 받아들여지는 구역 (구역을 슬롯 반경 + 0.55 m 줄인 것): 흐린 점선 직사각형
+function buildGoalAreas(areas) {
+  areas.forEach(([xmin, xmax, ymin, ymax], f) => {
+    const pts = [[xmin, ymin], [xmax, ymin], [xmax, ymax], [xmin, ymax], [xmin, ymin]]
+      .map(([x, y]) => new THREE.Vector3(x, 0.007, -y));
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineDashedMaterial({ color: TONE[f % TONE.length].soft, dashSize: 0.3, gapSize: 0.25, transparent: true, opacity: 0.55 }));
+    line.computeLineDistances();
+    ttdLayer.add(line);
+  });
+}
 function buildAnchors(anchors) {
   const mat = new THREE.MeshBasicMaterial({ color: color("--muted") });
   for (const a of anchors) {
@@ -301,6 +317,7 @@ function enterTtd(state) {
   wall.visible = false;
   roomEdge.visible = false;
   buildFence(state.fence);
+  buildGoalAreas(state.goal_area ?? []);
   buildAnchors(state.anchors);
   const [xmin, xmax, ymin, ymax] = state.fence;
   controls.maxDistance = 80;
@@ -495,7 +512,7 @@ renderer.setAnimationLoop(() => {
       const u = g.userData;
       g.position.lerp(u.target, k);
       const h = Math.max(g.position.y, 0.001);
-      u.tether.scale.y = h;
+      u.tether.scale.y = h / u.size; // 부모가 size 배라서 나눈다
       u.tether.visible = h > 0.08;
       u.ring.position.set(g.position.x, 0.002, g.position.z);
       u.halo.position.set(g.position.x, 0.003, g.position.z);

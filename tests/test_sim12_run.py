@@ -53,3 +53,17 @@ def test_add_obstacle_rejected_over_fixed_goal(build_dir):
     assert "고정 목표" in sim.add_obstacle(0.0, 4.6, 0.3)   # 고정 목표 (0, 4.2) 가 장애물 + 0.55 m 안
     assert sim.world.obstacles == []
     assert sim.add_obstacle(3.0, 8.0, 0.3) is None          # 먼 곳은 된다
+
+
+def test_keep_s_trims_old_records_but_flight_continues(build_dir):
+    sim = Sim12(World(), n_formations=1, out_dir=build_dir, start_centers=[(0.0, 0.0)], keep_s=3.0)
+    assert sim.prepare()
+    assert sim.goto(0, 0.0, 5.0) is None
+    for _ in range(int(14 / sim.dt)):
+        sim.step()
+    now = sim.sw.now
+    d0 = sim.sw.drones[0]
+    assert sim.sw.truth[0][0] >= now - 4100 and d0.tlines[0][0] >= now - 4100 and d0.ble[0][0] >= now - 4100
+    assert max(sim.truth_user(), key=lambda t: t[1])[1] > 3.0         # 노트북이 계속 목표를 보내서 갔다
+    full = Sim12(World(), n_formations=1, out_dir=build_dir, start_centers=[(0.0, 0.0)])
+    assert full.keep_s is None

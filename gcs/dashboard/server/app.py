@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from .sim import SimSwarm
 
 WEB = Path(__file__).resolve().parents[1] / "web"
+KEEP_S = 300  # ttd 웹 실행에서 옛 기록을 남기는 시간 (s)
 SCENARIO = Path(__file__).resolve().parents[2] / "sim12" / "scenarios" / "single_obstacles.json"
 
 
@@ -158,7 +159,7 @@ def main(argv=None):
         sc = load_scenario(args.scenario)
         world = World(s=sc["s"], inset=sc["inset"], obstacles=sc["obstacles"])
         sim = Sim12(world, n_formations=len(sc["formations"]), loss=sc["loss"], uwb_profile=sc["uwb_profile"],
-                    cross=sc["cross"], start_centers=[f["start_center"] for f in sc["formations"]])
+                    cross=sc["cross"], start_centers=[f["start_center"] for f in sc["formations"]], keep_s=KEEP_S)
         uvicorn.run(create_app(sim), host="127.0.0.1", port=args.port)
     else:
         uvicorn.run(create_app(), host="127.0.0.1", port=args.port)

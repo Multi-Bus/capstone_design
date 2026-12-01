@@ -42,5 +42,7 @@ def test_state_has_dashboard_keys(dll_dir):
         assert key in d
     assert len(s["anchors"]) == 3
     assert len(s["fence"]) == 4
+    ga = s["goal_area"][0]                              # 편대 중심 목표 구역 = 구역을 (슬롯 반경 + 0.55) 줄인 것
+    assert len(s["goal_area"]) == 1 and ga[0] > s["fence"][0] + 2.7 and ga[1] < s["fence"][1] - 2.7
     for key in ("mode", "t", "obstacles", "goals", "paths", "tubes", "min_pair", "cross", "speed_factor"):
         assert key in s
