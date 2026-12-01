@@ -114,3 +114,10 @@ def test_single_obstacles_scene_is_valid():
     # 벽: 출발 중심과 목표를 잇는 선에서 편대 반폭 1.75 m 안에 걸리는 장애물이 3개 이상
     blocking = [o for o in sc["obstacles"] if _seg_dist((o[0], o[1]), (sx, sy), (gx, gy)) < o[2] + 1.75]
     assert len(blocking) >= 3
+    # 노트북 격자 (편대 반경 + 0.5 m 부풀림) 에서 우회 경로가 있어야 한다
+    from swarm.path_planning import plan
+    from gcs.sim12.laptop import _grid
+    infl = max(math.hypot(*s) for s in SLOTS_A_USER) + 0.5
+    xmin, _, ymin, _ = w.fence_user
+    path = plan(_grid(w, 0.2, infl), 0.2, (sx - xmin, sy - ymin), (gx - xmin, gy - ymin))
+    assert path is not None

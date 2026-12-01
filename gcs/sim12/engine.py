@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from ._tag import tm
+from .laptop import FormationLaptop
 from .plant import load_plant, make_fc_factory
 from .uwb import UwbModel, make_ranger
 from .world import (SLOTS_A_USER, SLOTS_B_USER, default_centers, map_to_user, user_to_map)
@@ -40,7 +41,8 @@ class Sim12:
         self.k = 0
         self.t = 0.0
         self.sw = None
-        self.laptops = []          # Task 5 에서 편대마다 FormationLaptop
+        self.laptops = []          # 편대마다 FormationLaptop (prepare 에서 만든다)
+        self.starts_user = []      # 드론마다 출발 자리 (사용자 좌표)
         self.goals_user = None
         self._wall = collections.deque()   # (wall s, sim s) 최근 1 s 분
         self.ready = False
@@ -61,11 +63,13 @@ class Sim12:
     def prepare(self, start_centers_user=None):
         """Swarm 을 만들고 시동 -> 장애물 (op 11) -> 목표 = 지금 자리 (op 13, op 3). 모든 ACK 가 0 이면 True."""
         centers = list(start_centers_user or self.start_centers)
-        starts = []
+        starts_user = []
         for f in range(self.nf):
             cx, cy = centers[f]
             for sx, sy in self._slots(f):
-                starts.append(user_to_map((cx + sx, cy + sy)))
+                starts_user.append((cx + sx, cy + sy))
+        starts = [user_to_map(q) for q in starts_user]
+        self.starts_user = starts_user
         run_dir = self.out_dir / f"run{next(_run_ids)}"
         run_dir.mkdir(parents=True, exist_ok=True)
         libs = tm.load(self.dll, self.n, run_dir)
@@ -74,6 +78,10 @@ class Sim12:
                            fence=self.world.fence_map, groups=groups, cross=self.cross,
                            fc_factory=make_fc_factory(self.plant_params),
                            ranger=make_ranger(UwbModel(self.uwb_profile, random.Random(self.seed + 7))))
+        self.laptops = [FormationLaptop(self.sw.drones[PER_FORMATION * f:PER_FORMATION * (f + 1)],
+                                        self._slots(f), self.world, random.Random(self.seed + 100 + f),
+                                        starts_user=starts_user[PER_FORMATION * f:PER_FORMATION * (f + 1)])
+                        for f in range(self.nf)]
         ok = self.sw.prepare(alt=1.0)
         obs_map = [user_to_map((x, y)) + (r,) for x, y, r in self.world.obstacles]
         for d in self.sw.drones:
@@ -100,6 +108,59 @@ class Sim12:
         for lp in self.laptops:
             lp.tick(now_ms)
         self._wall.append((time.monotonic(), self.t))
+
+    def _update_goals(self):
+        finals = [lp.finals_user for lp in self.laptops]
+        self.goals_user = sum(finals, []) if all(f is not None for f in finals) else None
+
+    def goto(self, f, x, y):
+        """편대 f 의 중심 목표 (x, y). 거절이면 이유 문자열 (목표와 경로는 그대로)."""
+        if self.sw is None:
+            return "편대가 시작되지 않았습니다"
+        why = self.laptops[f].goto(x, y)
+        if why is None:
+            self._update_goals()
+        return why
+
+    def _occupied(self):
+        return [(x, y) for x, y, _, _, _ in self.truth_user()] + list(self.starts_user)
+
+    def add_obstacle(self, x, y, r=0.5):
+        """장애물을 넣고 모든 기체에 보낸다. 경로가 없어지면 넣지 않고 이유를 돌려준다."""
+        if self.sw is None:
+            return "편대가 시작되지 않았습니다"
+        why = self.world.check_obstacle(x, y, r, occupied=self._occupied())
+        if why:
+            return why
+        self.world.obstacles.append((x, y, r))
+        plans = []
+        for lp in self.laptops:
+            if lp.goal_user is not None:
+                why, path = lp.plan(*lp.goal_user)
+                if why:
+                    self.world.obstacles.pop()
+                    return f"장애물 때문에 {why}"
+                plans.append((lp, path))
+        for d in self.sw.drones:
+            if not tm.ack_ok(d.tg(11, *user_to_map((x, y)), r)):
+                self.world.obstacles.pop()
+                return "태그가 장애물을 거절했습니다"
+        for lp, path in plans:
+            lp.commit(path, lp.goal_user)
+        return None
+
+    def clear_obstacles(self):
+        if self.sw is None:
+            return "편대가 시작되지 않았습니다"
+        self.world.obstacles.clear()
+        for d in self.sw.drones:
+            d.tg(11, 0.0, 0.0, 0.0)                        # c <= 0 이면 모두 지움
+        for lp in self.laptops:
+            if lp.goal_user is not None:
+                why, path = lp.plan(*lp.goal_user)
+                if why is None:
+                    lp.commit(path, lp.goal_user)
+        return None
 
     def formation_of(self, i):
         return i // PER_FORMATION

@@ -6,6 +6,23 @@ from .world import SLOTS_A_USER, SLOTS_B_USER, map_to_user
 CONTACT_M = 0.20   # 접촉 (가정)
 SAFETY_M = 0.50    # 안전거리 위반
 DEADLOCK_V = 0.05  # 교착 판정 속도 (m/s)
+FERR_OK_M = 0.3    # 편대 오차가 이 값 아래면 제자리 (회복 판정)
+
+
+def recovery_s(series, thr=FERR_OK_M):
+    """series: [(s, 평균 편대 오차)]. 처음 thr 아래로 내려간 뒤 thr 이상으로 머문 가장 긴 시간 (s). 한 번도 내려가지 않으면 0."""
+    best, start, seen = 0.0, None, False
+    for t, e in series:
+        if e < thr:
+            seen = True
+            if start is not None:
+                best = max(best, t - start)
+                start = None
+        elif seen and start is None:
+            start = t
+    if start is not None:
+        best = max(best, series[-1][0] - start)
+    return best
 
 
 def count_events(dists, thr):
@@ -24,6 +41,7 @@ def compute(sim, goals_user=None, since_ms=0):
     pair_series = {}                  # (i, j) -> 거리 열
     intra, inter = [], []
     ferr = []
+    ferr_series = {f: [] for f in range(sim.nf)}
     avoid_n = total_n = 0
     obs_clear = []
     fence_clear = []
@@ -48,9 +66,12 @@ def compute(sim, goals_user=None, since_ms=0):
             cx = sum(pts[i][0] for i in idx) / len(idx)
             cy = sum(pts[i][1] for i in idx) / len(idx)
             slots = SLOTS_A_USER if f == 0 else SLOTS_B_USER
+            errs = []
             for i in idx:
                 s = slots[i - f * len(idx)]
-                ferr.append(math.dist(pts[i], (cx + s[0], cy + s[1])))
+                errs.append(math.dist(pts[i], (cx + s[0], cy + s[1])))
+            ferr.extend(errs)
+            ferr_series[f].append((ms / 1000, sum(errs) / len(errs)))
     contacts = sum(count_events(v, CONTACT_M) for v in pair_series.values())
     safety = sum(count_events(v, SAFETY_M) for v in pair_series.values())
 
@@ -83,6 +104,7 @@ def compute(sim, goals_user=None, since_ms=0):
         "deadlock": (not arrived) and speed_end < DEADLOCK_V,
         "formation_err_mean": sum(ferr) / len(ferr) if ferr else None,
         "formation_err_max": max(ferr) if ferr else None,
+        "recovery_s": max((recovery_s(v) for v in ferr_series.values()), default=0.0),
         "final_err_max": final_err,
         "avoid_pct": round(100 * avoid_n / total_n, 1) if total_n else 0.0,
         "tube_exc": sw.tube_exc,

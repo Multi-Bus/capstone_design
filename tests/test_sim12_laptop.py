@@ -1,0 +1,139 @@
+"""sim12 Task 5: 노트북 계층 (laptop.py, engine.py 연결). 실행: python -m pytest -q tests/test_sim12_laptop.py"""
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from gcs.sim12 import metrics  # noqa: E402
+from gcs.sim12.engine import Sim12  # noqa: E402
+from gcs.sim12.laptop import MARGIN, is_inside  # noqa: E402
+from gcs.sim12.world import World, load_scenario, map_to_user  # noqa: E402
+
+SCENARIO = ROOT / "gcs" / "sim12" / "scenarios" / "single_obstacles.json"
+VMAX_STEP = 0.5 * 1.0 + 1e-6   # vmax * t_look
+
+
+@pytest.fixture(scope="module")
+def dll_dir(tmp_path_factory):
+    return tmp_path_factory.mktemp("sim12_laptop")
+
+
+def scenario_sim(out_dir):
+    sc = load_scenario(SCENARIO)
+    world = World(s=sc["s"], inset=sc["inset"], obstacles=sc["obstacles"])
+    f = sc["formations"][0]
+    sim = Sim12(world, n_formations=1, seed=1, loss=sc["loss"], uwb_profile=sc["uwb_profile"],
+                cross=sc["cross"], out_dir=out_dir, start_centers=[f["start_center"]])
+    assert sim.prepare()
+    return sim, sc
+
+
+def run_until_arrived(sim, T_s):
+    for _ in range(int(T_s / sim.dt)):
+        sim.step()
+        if all(lp.arrived for lp in sim.laptops):
+            return True
+    return False
+
+
+def test_astar_goes_around_wall(dll_dir):
+    sim, sc = scenario_sim(dll_dir)
+    assert sim.goto(0, *sc["formations"][0]["goal"]) is None
+    assert len(sim.laptops[0].path_user) >= 3          # 돌아감
+    run_until_arrived(sim, T_s=sc["T_s"])
+    m = metrics.compute(sim, sim.goals_user)
+    assert sum(a is not None for a in m["arrival_s"]) == 6
+    assert m["arrived"] and m["contacts"] == 0 and m["obstacle_clear_min"] > 0
+
+
+def test_goal_inside_obstacle_refused(dll_dir):
+    sim, _ = scenario_sim(dll_dir)
+    ox, oy, _ = sim.world.obstacles[0]
+    assert sim.goto(0, ox, oy) is not None             # 장애물 한가운데
+    assert sim.goals_user is None                      # 실패하면 목표가 바뀌지 않는다
+
+
+def test_rejected_goal_is_resent_inside(dll_dir, monkeypatch):
+    sim = Sim12(World(), n_formations=1, out_dir=dll_dir, start_centers=[(0.0, 0.0)])
+    assert sim.prepare()
+    lp, d0 = sim.laptops[0], sim.sw.drones[0]
+    real_tg = d0.tg
+    sent = []
+
+    def tg(op, a=0.0, b=0.0, *rest, **kw):
+        if op != 3:
+            return real_tg(op, a, b, *rest, **kw)
+        sent.append((a, b))
+        if len(sent) == 1:                              # 첫 목표는 펌웨어가 거절한다고 가정
+            return SimpleNamespace(result=13, result_param2=0)
+        return real_tg(op, a, b, *rest, **kw)
+
+    monkeypatch.setattr(d0, "tg", tg)
+    assert sim.goto(0, 2.0, 1.0) is None
+    for _ in range(40):                                 # 800 ms
+        sim.step()
+    assert len(lp.rejects) >= 1
+    assert len(sent) >= 2                               # 멈추지 않고 다시 보냄
+    assert all(is_inside(sim.world, map_to_user(q), MARGIN) for q in sent)
+
+
+def test_stale_position_goal_bounded(dll_dir):
+    sim = Sim12(World(), n_formations=1, out_dir=dll_dir, start_centers=[(0.0, 0.0)])
+    assert sim.prepare()
+    lp = sim.laptops[0]
+    lp.ble_loss = 1.0                                   # 위치를 전혀 못 받음
+    assert sim.goto(0, 3.0, 0.0) is None
+    for _ in range(100):                                # 2 s
+        sim.step()
+    log = [g for g in lp.goal_log if not g[2]]
+    assert len(log) >= 5
+    for (_, prev, _), (_, cur, _) in zip(log, log[1:]):
+        for p, q in zip(prev, cur):
+            assert ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2) ** 0.5 <= VMAX_STEP
+
+
+def test_formation_error_small_in_open_space(dll_dir):
+    sim = Sim12(World(), n_formations=1, out_dir=dll_dir, start_centers=[(0.8, -0.2)])
+    assert sim.prepare()
+    t0 = sim.sw.now
+    assert sim.goto(0, 0.8, 7.6) is None                # 직진 7.8 m (구역 높이 때문에 8 m 는 안 들어감)
+    for _ in range(int(60 / sim.dt)):
+        sim.step()
+        if all(lp.arrived for lp in sim.laptops):
+            break
+    m = metrics.compute(sim, sim.goals_user, since_ms=t0)
+    assert m["formation_err_mean"] < 0.3
+
+
+def test_recovery_s_synthetic_series():
+    series = [(0, 0.5), (1, 0.2), (2, 0.4), (3, 0.4), (4, 0.1), (5, 0.5), (6, 0.5), (7, 0.2)]
+    assert metrics.recovery_s(series) == pytest.approx(2.0)   # 2 s 이상 올라 있던 가장 긴 구간
+    assert metrics.recovery_s([(0, 0.5), (1, 0.6)]) == 0.0      # 한 번도 내려가지 않음
+
+
+def test_final_goal_sent_once(dll_dir):
+    sim = Sim12(World(), n_formations=1, out_dir=dll_dir, start_centers=[(0.0, 0.0)])
+    assert sim.prepare()
+    lp, d0 = sim.laptops[0], sim.sw.drones[0]
+    real_tg = d0.tg
+    sends = []
+
+    def tg(op, a=0.0, b=0.0, *rest, **kw):
+        if op == 3:
+            sends.append((a, b))
+        return real_tg(op, a, b, *rest, **kw)
+
+    d0.tg = tg
+    assert sim.goto(0, 0.0, 0.5) is None
+    for _ in range(int(60 / sim.dt)):                    # 최대 60 s 안에 고정 목표가 나와야 한다
+        sim.step()
+        if lp.goal_log and lp.goal_log[-1][2]:
+            break
+    assert lp.goal_log[-1][2], "고정 목표가 나오지 않았다"
+    sends.clear()
+    for _ in range(int(2.0 / sim.dt)):                   # 2 s 동안 op 3 을 더 보내면 안 된다
+        sim.step()
+    assert sends == []
