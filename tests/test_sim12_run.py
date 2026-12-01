@@ -43,3 +43,13 @@ def test_goto_each_rejects_goal_outside_fence(build_dir):
     goals = [(0.0, 0.0)] * 5 + [(100.0, 0.0)]
     assert sim.goto_each(0, goals) is not None
     assert sim.goals_user is None
+
+
+def test_add_obstacle_rejected_over_fixed_goal(build_dir):
+    sim = Sim12(World(), n_formations=1, out_dir=build_dir, start_centers=[(0.0, 0.0)])
+    assert sim.prepare()
+    goals = [(0.0, 4.2), (1.0, 4.2), (-1.0, 4.2), (0.0, 5.0), (1.0, 5.0), (-1.0, 5.0)]
+    assert sim.goto_each(0, goals) is None
+    assert "고정 목표" in sim.add_obstacle(0.0, 4.6, 0.3)   # 고정 목표 (0, 4.2) 가 장애물 + 0.55 m 안
+    assert sim.world.obstacles == []
+    assert sim.add_obstacle(3.0, 8.0, 0.3) is None          # 먼 곳은 된다

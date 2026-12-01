@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from ._tag import tm
-from .laptop import FormationLaptop
+from .laptop import MARGIN, FormationLaptop
 from .plant import load_plant, make_fc_factory
 from .uwb import UwbModel, make_ranger
 from .world import (SLOTS_A_USER, SLOTS_B_USER, default_centers, map_to_user, user_to_map)
@@ -176,6 +176,9 @@ class Sim12:
         why = self.world.check_obstacle(x, y, r, occupied=self._occupied())
         if why:
             return why
+        for lp in self.laptops:
+            if lp.fixed is not None and any(math.hypot(gx - x, gy - y) < r + MARGIN for gx, gy in lp.fixed):
+                return "고정 목표가 새 장애물 안입니다"
         self.world.obstacles.append((x, y, r))
         plans = []
         for lp in self.laptops:
