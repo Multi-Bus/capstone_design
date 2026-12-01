@@ -85,6 +85,7 @@ class FormationLaptop:
         self.goal_user = None
         self.path_user = []
         self.pf = None
+        self.fixed = None                                 # 드론마다 고정 목표 (goto_each). 있으면 경로 모드는 꺼진다
         self.goto_ms = 0
         self.c_ref_user = None
         self.rejects = []                                 # (ms, 드론 번호, 거절 이유)
@@ -96,13 +97,15 @@ class FormationLaptop:
 
     @property
     def finals_user(self):
+        if self.fixed is not None:
+            return list(self.fixed)
         if self.goal_user is None:
             return None
         return [(self.goal_user[0] + sx, self.goal_user[1] + sy) for sx, sy in self.slots]
 
     @property
     def arrived(self):
-        if self.goal_user is None or not self.pf.done(self.center()):
+        if self.fixed is None and (self.goal_user is None or not self.pf.done(self.center())):
             return False
         return all(d.ev("ttd_arrived", self.goto_ms) for d in self.drones)
 
@@ -123,6 +126,7 @@ class FormationLaptop:
         return None, pts
 
     def commit(self, path, goal):
+        self.fixed = None
         self.goal_user = tuple(goal)
         self.path_user = path
         self.pf = PathFollower(path, reach=self.reach)
@@ -133,6 +137,22 @@ class FormationLaptop:
         if why:
             return why
         self.commit(path, (x, y))
+        return None
+
+    def goto_each(self, goals):
+        """드론마다 고정 목표 (돌아 바꾸기). 경로와 consensus 는 끈다. 거절이면 이유 문자열 (상태는 그대로)."""
+        if len(goals) != len(self.drones):
+            return "목표 수가 드론 수와 다릅니다"
+        for q in goals:
+            why = why_outside(self.world, tuple(q), MARGIN)
+            if why:
+                return why
+        self.fixed = [tuple(q) for q in goals]
+        self.goal_user = None
+        self.path_user = []
+        self.pf = None
+        self.c_ref_user = None
+        self.goto_ms = self.drones[0].now
         return None
 
     def _read_positions(self):
@@ -160,7 +180,7 @@ class FormationLaptop:
         return g
 
     def tick(self, now_ms):
-        if self.goal_user is None:
+        if self.goal_user is None and self.fixed is None:
             return
         if self._last_ms is not None and now_ms - self._last_ms < self.period_ms:
             return
@@ -168,13 +188,19 @@ class FormationLaptop:
         self._read_positions()
         p, n = self.p, len(self.drones)
         center = self.center()
-        final = self.pf.done(center)
-        c_ref = self.pf.ref(center)
-        self.c_ref_user = tuple(c_ref)
-        finals = self.finals_user
+        fixed = self.fixed
+        if fixed is None:
+            final = self.pf.done(center)
+            c_ref = self.pf.ref(center)
+            self.c_ref_user = tuple(c_ref)
+            finals = self.finals_user
+        else:
+            final = True
         goals = []
         for i, d in enumerate(self.drones):
-            if final:
+            if fixed is not None:
+                g = fixed[i]
+            elif final:
                 g = finals[i]
             else:
                 nbrs = [(p[j], self.slots[j]) for j in range(n) if j != i]

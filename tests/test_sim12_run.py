@@ -1,0 +1,45 @@
+"""sim12 Task 6: 배치 실행 (run.py), 드론마다 고정 목표 (goto_each). 실행: python -m pytest -q tests/test_sim12_run.py"""
+import csv
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from gcs.sim12.engine import Sim12  # noqa: E402
+from gcs.sim12.run import run_one  # noqa: E402
+from gcs.sim12.world import World, load_scenario  # noqa: E402
+
+REPLAY = ROOT / "gcs" / "sim12" / "scenarios" / "replay6.json"
+
+
+@pytest.fixture(scope="module")
+def build_dir(tmp_path_factory):
+    return tmp_path_factory.mktemp("sim12_run")
+
+
+def test_same_seed_same_row(build_dir):
+    sc = load_scenario(REPLAY)
+    sc["T_s"] = 15
+    a = run_one(sc, 3, True, 0.005, build_dir)
+    b = run_one(sc, 3, True, 0.005, build_dir)
+    assert a == b
+
+
+def test_cli_writes_rows(tmp_path):
+    subprocess.run([sys.executable, "-m", "gcs.sim12.run", str(REPLAY), "--seeds", "1-2",
+                    "--out", str(tmp_path), "--T-s", "15"], check=True, cwd=ROOT)
+    rows = list(csv.DictReader(open(tmp_path / "runs.csv", encoding="utf-8")))
+    assert len(rows) == 2
+    assert {"contacts", "formation_err_max", "seed", "plant_sha"} <= set(rows[0])
+    assert (tmp_path / "summary.md").exists()
+
+
+def test_goto_each_rejects_goal_outside_fence(build_dir):
+    sim = Sim12(World(), n_formations=1, out_dir=build_dir, start_centers=[(0.0, 0.0)])
+    assert sim.prepare()
+    goals = [(0.0, 0.0)] * 5 + [(100.0, 0.0)]
+    assert sim.goto_each(0, goals) is not None
+    assert sim.goals_user is None

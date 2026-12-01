@@ -122,6 +122,15 @@ class Sim12:
             self._update_goals()
         return why
 
+    def goto_each(self, f, goals):
+        """편대 f 의 드론마다 고정 목표 (사용자 좌표 6개). 거절이면 이유 문자열."""
+        if self.sw is None:
+            return "편대가 시작되지 않았습니다"
+        why = self.laptops[f].goto_each(goals)
+        if why is None:
+            self._update_goals()
+        return why
+
     def _occupied(self):
         return [(x, y) for x, y, _, _, _ in self.truth_user()] + list(self.starts_user)
 

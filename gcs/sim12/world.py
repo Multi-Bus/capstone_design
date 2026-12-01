@@ -104,12 +104,14 @@ def default_centers(world, n):
 
 
 class World:
-    def __init__(self, s=3.0, inset=1.0, obstacles=()):
+    def __init__(self, s=3.0, inset=1.0, obstacles=(), fence_user=None):
         self.s = s
         self.inset = inset
         self.anchors_user = scale_anchors(s)
         self.anchors_map = {k: user_to_map(v) for k, v in self.anchors_user.items()}
-        self.fence_user = max_rect_in_triangle([(x, y) for x, y, _ in self.anchors_user.values()], inset)
+        if fence_user is None:
+            fence_user = max_rect_in_triangle([(x, y) for x, y, _ in self.anchors_user.values()], inset)
+        self.fence_user = tuple(fence_user)
         xmin, xmax, ymin, ymax = self.fence_user
         self.fence_map = (ymin, ymax, xmin, xmax)
         self.obstacles = []  # (x, y, r) 사용자 좌표
@@ -145,5 +147,6 @@ class World:
 def load_scenario(path):
     d = json.loads(Path(path).read_text(encoding="utf-8"))
     d["obstacles"] = [(o["x"], o["y"], o["r"]) for o in d["obstacles"]]
-    d["formations"] = [{"start_center": tuple(f["start_center"]), "goal": tuple(f["goal"])} for f in d["formations"]]
+    d["formations"] = [{"start_center": tuple(f["start_center"]), "goal": tuple(f["goal"])}
+                       for f in d.get("formations", [])]
     return d
