@@ -95,11 +95,11 @@ def max_rect_in_triangle(tri, inset, step=0.1):
 
 def default_centers(world, n):
     xmin, xmax, ymin, ymax = world.fence_user
-    cx, cy, w = (xmin + xmax) / 2, (ymin + ymax) / 2, xmax - xmin
+    cx, cy, h = (xmin + xmax) / 2, (ymin + ymax) / 2, ymax - ymin
     if n == 1:
         return [(cx, cy)]
-    if n == 2:
-        return [(cx - w / 4, cy), (cx + w / 4, cy)]
+    if n == 2:                       # 두 편대는 긴 쪽(y)으로 나란히: 가로로 두면 바깥 기체가 벽에서 0.55 m 안쪽에 선다
+        return [(cx, cy - h / 4), (cx, cy + h / 4)]
     raise ValueError("편대는 1 또는 2개")
 
 
