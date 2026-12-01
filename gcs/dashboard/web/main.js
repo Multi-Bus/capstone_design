@@ -8,6 +8,10 @@ const color = (name) => new THREE.Color(css.getPropertyValue(name).trim());
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const FORMATION = { line: "일렬 편대", triangle: "삼각 편대", circle: "원 편대" };
 const PHASE = { ground: "지상", takeoff: "이륙", hover: "호버", landing: "착륙" };
+const TONE = [0, 1].map((f) => ({ body: color(`--f${f}`), soft: color(`--f${f}-soft`) })); // TT-D 편대 색 (0 파랑, 1 주황)
+let ttdOn = false; // 서버가 TT-D 엔진(sim12)을 보내는 중인지
+let selected = 0; // 바닥을 클릭할 때 목표를 줄 편대 (TT-D)
+let crossOn = false;
 
 // 장면
 const stage = document.getElementById("stage");
@@ -67,12 +71,13 @@ wall.add(grid(60, 0.08), grid(15, 0.32));
 wall.rotation.x = Math.PI / 2;
 wall.position.set(0, ROOM / 2, -ROOM / 2);
 scene.add(wall);
+let roomEdge = null; // TT-D 에서는 숨긴다 (구역이 방 모서리와 맞지 않는다)
 {
   const h = ROOM / 2;
-  const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
+  roomEdge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(
     [[-h, -h], [h, -h], [h, h], [-h, h]].map(([x, z]) => new THREE.Vector3(x, 0.003, z))),
     new THREE.LineBasicMaterial({ color: color("--accent") }));
-  scene.add(edge);
+  scene.add(roomEdge);
 }
 
 // 쿼드콥터
@@ -85,6 +90,7 @@ const M = {
   front: new THREE.MeshBasicMaterial({ color: color("--accent") }),
   ring: new THREE.MeshBasicMaterial({ color: color("--grid"), transparent: true, opacity: 0.7, side: THREE.DoubleSide }),
   tether: new THREE.LineBasicMaterial({ color: color("--grid"), transparent: true, opacity: 0.35 }),
+  halo: new THREE.MeshBasicMaterial({ color: color("--warn"), transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
 };
 const G = {
   body: new THREE.CylinderGeometry(0.07, 0.085, 0.045, 8),
@@ -96,12 +102,17 @@ const G = {
   led: new THREE.SphereGeometry(0.012, 10, 8),
   ring: new THREE.RingGeometry(0.13, 0.155, 40),
   tether: new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -1, 0)]),
+  halo: new THREE.RingGeometry(0.2, 0.245, 40), // TT-D: 회피 중인 기체 바닥 테두리
 };
 
-function makeDrone(id) {
+const TTD_SCALE = 3; // TT-D 는 구역 전체를 멀리서 보므로 기체를 키워 몸체와 편대 색이 보이게 한다 (가상 모드는 1)
+function makeDrone(id, tone) {
   const g = new THREE.Group();
-  g.add(new THREE.Mesh(G.body, M.body));
-  const canopy = new THREE.Mesh(G.canopy, M.body);
+  const S = tone ? TTD_SCALE : 1;
+  g.scale.setScalar(S);
+  const body = tone ? new THREE.MeshStandardMaterial({ color: tone.body, metalness: 0.25, roughness: 0.45 }) : M.body;
+  g.add(new THREE.Mesh(G.body, body));
+  const canopy = new THREE.Mesh(G.canopy, body);
   canopy.position.y = 0.02;
   canopy.scale.set(1, 0.55, 1);
   g.add(canopy);
@@ -137,8 +148,13 @@ function makeDrone(id) {
 
   const ring = new THREE.Mesh(G.ring, M.ring);
   ring.rotation.x = -Math.PI / 2;
-  Object.assign(g.userData, { target: new THREE.Vector3(), flying: false, tether, ring, spin: 0 });
-  scene.add(g, ring);
+  const halo = new THREE.Mesh(G.halo, M.halo);
+  halo.rotation.x = -Math.PI / 2;
+  halo.visible = false;
+  ring.scale.setScalar(S);
+  halo.scale.setScalar(S);
+  Object.assign(g.userData, { target: new THREE.Vector3(), flying: false, tether, ring, halo, spin: 0, size: S });
+  scene.add(g, ring, halo);
   return g;
 }
 
@@ -199,12 +215,121 @@ function syncPath(state) {
   }
 }
 
+// TT-D 엔진 전용 표시: 구역, 앵커, 편대별 목표·경로·c_ref, 기체별 관. 가상 모드에서는 만들지 않는다.
+const ttdLayer = new THREE.Group(); // 구역과 앵커 (한 번 만든다)
+scene.add(ttdLayer);
+const tubeLayer = new THREE.Group(); // 관 (갱신마다 다시 만든다)
+scene.add(tubeLayer);
+const tubeMat = TONE.map((t) => new THREE.MeshBasicMaterial({ color: t.body, transparent: true, opacity: 0.14, depthWrite: false }));
+const formMarks = []; // 편대마다 { line, goal, cref }
+function goalRing(c) {
+  const group = new THREE.Group();
+  const m = new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.33, 48), m);
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.07, 24), m);
+  for (const x of [ring, dot]) { x.rotation.x = -Math.PI / 2; group.add(x); }
+  group.position.y = 0.012;
+  group.visible = false;
+  scene.add(group);
+  return group;
+}
+function formMark(f) {
+  while (formMarks.length <= f) {
+    const tone = TONE[formMarks.length % TONE.length];
+    const line = new THREE.Line(new THREE.BufferGeometry(),
+      new THREE.LineDashedMaterial({ color: tone.soft, dashSize: 0.25, gapSize: 0.15 }));
+    line.position.y = 0.01;
+    line.visible = false;
+    const cref = new THREE.Mesh(new THREE.CircleGeometry(0.06, 16), new THREE.MeshBasicMaterial({ color: tone.soft }));
+    cref.rotation.x = -Math.PI / 2;
+    cref.position.y = 0.014;
+    cref.visible = false;
+    scene.add(line, cref);
+    formMarks.push({ line, goal: goalRing(tone.body), cref });
+  }
+  return formMarks[f];
+}
+function syncFormations(state) {
+  state.goal_users.forEach((goal, f) => {
+    const m = formMark(f);
+    m.goal.visible = !!goal;
+    if (goal) m.goal.position.set(goal[0], 0.012, -goal[1]);
+    const pts = state.paths[f] ?? [];
+    m.line.visible = pts.length > 1;
+    if (pts.length > 1) {
+      m.line.geometry.dispose();
+      m.line.geometry = new THREE.BufferGeometry().setFromPoints(pts.map(([x, y]) => new THREE.Vector3(x, 0, -y)));
+      m.line.computeLineDistances();
+    }
+    const c = state.c_refs[f];
+    m.cref.visible = !!c;
+    if (c) m.cref.position.set(c[0], 0.014, -c[1]);
+  });
+}
+function syncTubes(state) {
+  for (const mesh of tubeLayer.children) mesh.geometry.dispose();
+  tubeLayer.clear();
+  for (const t of state.tubes) {
+    const [ax, ay] = t.a, [bx, by] = t.b;
+    const len = Math.hypot(bx - ax, by - ay);
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(t.r, len, 4, 12),
+      tubeMat[state.drones[t.sender]?.formation_id ?? 0]);
+    mesh.position.set((ax + bx) / 2, 1.0, -(ay + by) / 2);
+    if (len > 1e-6) mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(bx - ax, 0, -(by - ay)).normalize());
+    tubeLayer.add(mesh);
+  }
+}
+// 편대 중심 목표가 받아들여지는 구역 (구역을 슬롯 반경 + 0.55 m 줄인 것): 목표 지정 도구를 고른 동안만 흐린 점선
+const goalAreaLayer = new THREE.Group();
+goalAreaLayer.visible = false;
+scene.add(goalAreaLayer);
+// TT-D 는 가상 시험장: 방·앵커·구역 선 대신 끝없이 이어지다 안개로 사라지는 바닥 격자
+function buildVirtualFloor(cx, cz) {
+  const size = 240;
+  for (const [div, opacity] of [[size, 0.22], [size / 5, 0.5]]) {
+    const g = new THREE.GridHelper(size, div, color("--grid"), color("--grid"));
+    g.material.transparent = true;
+    g.material.opacity = opacity;
+    g.material.depthWrite = false;
+    g.position.set(cx, 0, cz);
+    ttdLayer.add(g);
+  }
+}
+function buildGoalAreas(areas) {
+  areas.forEach(([xmin, xmax, ymin, ymax], f) => {
+    const pts = [[xmin, ymin], [xmax, ymin], [xmax, ymax], [xmin, ymax], [xmin, ymin]]
+      .map(([x, y]) => new THREE.Vector3(x, 0.007, -y));
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineDashedMaterial({ color: TONE[f % TONE.length].soft, dashSize: 0.3, gapSize: 0.25, transparent: true, opacity: 0.55 }));
+    line.computeLineDistances();
+    goalAreaLayer.add(line);
+  });
+}
+function enterTtd(state) {
+  document.body.dataset.mode = "ttd";
+  wall.visible = false;
+  roomEdge.visible = false;
+  floor.visible = false;
+  const [xmin, xmax, ymin, ymax] = state.fence;
+  buildVirtualFloor((xmin + xmax) / 2, -(ymin + ymax) / 2);
+  buildGoalAreas(state.goal_area ?? []);
+  controls.maxDistance = 80;
+  controls.target.set((xmin + xmax) / 2, 0.6, -(ymin + ymax) / 2);
+  const dist = Math.max(xmax - xmin, ymax - ymin) * 1.6 + 4;
+  placeCamera(dist); // 구역 전체가 들어오게
+  scene.fog = new THREE.Fog(scene.background, dist + 4, dist * 3); // 바닥 격자가 멀어지며 사라진다 (기체는 안개 밖)
+}
+
 // 상태 반영. 시뮬 (x, y, z) -> three (x, z, -y)
 const drones = new Map();
 const LIFT = 0.03;
 const ui = {
   formation: document.getElementById("formation"),
   summary: document.getElementById("summary"),
+  info: document.getElementById("ttd-info"),
+  modeText: document.getElementById("mode-text"),
+  pick: document.getElementById("pick"),
+  cross: document.getElementById("cross"),
   fleet: document.getElementById("fleet-list"),
   link: document.getElementById("link"),
   linkText: document.getElementById("link-text"),
@@ -220,21 +345,50 @@ function summarize(list) {
   return ["takeoff", "hover", "landing", "ground"].filter((p) => n[p]).map((p) => `${PHASE[p]} ${n[p]}`).join(", ");
 }
 
+function paintPick() {
+  for (const b of document.querySelectorAll("[data-select-formation]")) {
+    b.setAttribute("aria-pressed", String(Number(b.dataset.selectFormation) === selected));
+  }
+}
+
 function apply(state) {
+  const ttd = state.mode === "ttd";
+  if (ttd && !ttdOn) enterTtd(state);
+  ttdOn = ttd;
+  ui.modeText.textContent = ttd ? "가상 시험장" : "가상 모드";
   for (const d of state.drones) {
     let g = drones.get(d.id);
     const fresh = !g;
-    if (fresh) drones.set(d.id, (g = makeDrone(d.id)));
+    if (fresh) drones.set(d.id, (g = makeDrone(d.id, ttd ? TONE[d.formation_id % TONE.length] : undefined)));
     g.userData.target.set(d.x, d.z + LIFT, -d.y);
     if (fresh) g.position.copy(g.userData.target);
     g.userData.flying = d.phase !== "ground";
+    if (ttd) {
+      g.rotation.set(THREE.MathUtils.degToRad(d.pitch), 0, -THREE.MathUtils.degToRad(d.roll));
+      g.userData.halo.visible = d.avoiding;
+    }
   }
-  ui.formation.textContent = FORMATION[state.formation] ?? (state.drones.every((d) => d.phase === "ground") ? "대기" : "기본 대형");
+  const allGround = state.drones.every((d) => d.phase === "ground");
+  ui.formation.textContent = ttd ? (allGround ? "대기" : "편대 비행")
+    : FORMATION[state.formation] ?? (allGround ? "대기" : "기본 대형");
   ui.summary.textContent = summarize(state.drones) + (state.goal ? ", A* 경로로 이동 중" : "");
   syncPillars(state.obstacles ?? []);
   syncPath(state);
   for (const b of document.querySelectorAll("[data-formation]")) {
     b.setAttribute("aria-pressed", String(b.dataset.formation === state.formation));
+  }
+  const formations = new Set(state.drones.map((d) => d.formation_id)).size;
+  ui.pick.hidden = !ttd || formations < 2;
+  crossOn = !!state.cross;
+  ui.cross.setAttribute("aria-pressed", String(crossOn));
+  paintPick();
+  ui.info.hidden = !ttd;
+  if (ttd) {
+    syncFormations(state);
+    syncTubes(state);
+    const mp = state.min_pair;
+    ui.info.textContent = (mp ? `드론 ${mp[0]}-${mp[1]} 최소 간격 ${mp[2].toFixed(2)} m · ` : "")
+      + `속도 배율 ${state.speed_factor.toFixed(2)}`;
   }
   ui.fleet.replaceChildren(...state.drones.map((d) => {
     const li = document.createElement("li");
@@ -278,6 +432,10 @@ for (const b of document.querySelectorAll("[data-formation]")) {
 for (const b of document.querySelectorAll("[data-cmd]")) {
   b.onclick = () => send({ cmd: b.dataset.cmd });
 }
+for (const b of document.querySelectorAll("[data-select-formation]")) {
+  b.onclick = () => { selected = Number(b.dataset.selectFormation); paintPick(); };
+}
+ui.cross.onclick = () => send({ cmd: "cross", on: !crossOn });
 // 알림
 const toastEl = document.getElementById("toast");
 let toastTimer = 0;
@@ -294,6 +452,7 @@ const toolButtons = document.querySelectorAll("[data-tool]");
 function setTool(t) {
   tool = tool === t ? null : t;
   for (const b of toolButtons) b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
+  goalAreaLayer.visible = ttdOn && tool === "goal";
   stage.classList.toggle("picking", !!tool);
 }
 for (const b of toolButtons) b.onclick = () => setTool(b.dataset.tool);
@@ -307,20 +466,21 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
   if (!ray.ray.intersectPlane(ground, hit)) return;
   const x = Math.round(hit.x * 10) / 10, y = Math.round(-hit.z * 10) / 10;
-  send({ cmd: tool, x, y });
+  send(ttdOn && tool === "goal" ? { cmd: tool, x, y, formation: selected } : { cmd: tool, x, y });
 });
 
 // 발표용 단축키: 1 2 3 편대, S 시작, X 중지, H 복귀, G 목표, O 장애물, C 장애물 지우기, Esc 도구 끄기
 const KEYS = { 1: { cmd: "formation", name: "line" }, 2: { cmd: "formation", name: "triangle" },
   3: { cmd: "formation", name: "circle" }, s: { cmd: "start" }, x: { cmd: "stop" }, h: { cmd: "home" },
   c: { cmd: "clear_obstacles" } };
+const VIRTUAL_KEYS = new Set(["1", "2", "3", "h"]); // TT-D 에는 없는 명령
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   const k = e.key.toLowerCase();
   if (k === "g") setTool("goal");
   else if (k === "o") setTool("obstacle");
   else if (k === "escape" && tool) setTool(tool);
-  else if (KEYS[k]) send(KEYS[k]);
+  else if (KEYS[k] && !(ttdOn && VIRTUAL_KEYS.has(k))) send(KEYS[k]);
 });
 
 // 크기 맞춤
@@ -348,9 +508,10 @@ renderer.setAnimationLoop(() => {
       const u = g.userData;
       g.position.lerp(u.target, k);
       const h = Math.max(g.position.y, 0.001);
-      u.tether.scale.y = h;
+      u.tether.scale.y = h / u.size; // 부모가 size 배라서 나눈다
       u.tether.visible = h > 0.08;
       u.ring.position.set(g.position.x, 0.002, g.position.z);
+      u.halo.position.set(g.position.x, 0.003, g.position.z);
       u.spin += ((u.flying ? 1 : 0) - u.spin) * k * 0.5; // 프로펠러가 서서히 돌고 서서히 멈춘다
       for (const r of u.rotors) r.rotation.y += r.userData.dir * dt * 45 * u.spin;
       center.add(g.position);
@@ -365,9 +526,11 @@ renderer.setAnimationLoop(() => {
 
     const idle = performance.now() - lastTouch > 6000;
     const delta = offset.copy(center).sub(controls.target).multiplyScalar(1 - Math.exp(-dt * 2));
-    controls.target.add(delta);
-    camera.position.add(delta);
-    if (idle) {
+    if (!ttdOn) {  // TT-D 는 구역 전체를 보여 주므로 카메라는 손으로만 움직인다
+      controls.target.add(delta);
+      camera.position.add(delta);
+    }
+    if (idle && !ttdOn) {
       controls.autoRotate = !reduceMotion;
       // 편대 크기에 맞춰 거리를 천천히 맞춘다
       const want = THREE.MathUtils.clamp(4.2 + extent * 1.8, 5.5, 18);

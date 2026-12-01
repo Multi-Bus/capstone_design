@@ -397,17 +397,20 @@ class Drone:
         acks = [m for _, m in self.ble[k:] if m.get_type() == "COMMAND_ACK" and m.command == CMD_TG]
         return acks[-1] if acks else None
 
-    def config_uwb(self):
-        for i, (x, y, z) in ANCHORS.items():
+    def config_uwb(self, anchors=ANCHORS):
+        for i, (x, y, z) in anchors.items():
             self.gcs_send(mav.MAVLink_command_long_message(TAG_SYSID, TAG_COMPID, CMD_UWB, 0, i, x, y, z, 0, 0, 0))
         self.gcs_send(mav.MAVLink_command_long_message(TAG_SYSID, TAG_COMPID, CMD_UWB, 0, 0, ANT, 0.0, 0, 0, 0, 0))
         self.collect()
 
-    def measure(self, noise_mm=30.0):
+    def measure(self, noise_mm=30.0, anchors=ANCHORS, ranger=None):
         x, y = self.fc.truth_map()
         h = self.fc.alt + ANT
-        self.ranges = [int(round(1000 * math.dist((x, y, h), ANCHORS[k]) + self.rng.gauss(0, noise_mm)))
-                       for k in (1, 2, 3)]
+        out = []
+        for k in anchors:
+            true_mm = 1000 * math.dist((x, y, h), anchors[k])
+            out.append(ranger(k, true_mm, self.rng) if ranger else int(round(true_mm + self.rng.gauss(0, noise_mm))))
+        self.ranges = out
 
     def control(self, frame):
         mm = self.ranges
@@ -445,7 +448,8 @@ class Drone:
 
 class Swarm:
     def __init__(self, starts, out_dir=None, seed=1, loss=0.005, plant="measured", lib_paths=None, yaws=None,
-                 libs=None, poll_loss=0.0):
+                 libs=None, poll_loss=0.0, anchors=ANCHORS, fence=FENCE, groups=None, cross=True, fc_factory=None,
+                 ranger=None):
         self.rng = random.Random(seed)
         self.n = len(starts)
         if libs is None:
@@ -453,19 +457,25 @@ class Swarm:
             dll = lib_paths or build(out_dir)
             libs = load(dll, self.n, out_dir)
         assert len(libs) >= self.n
-        yaws = yaws or [math.radians(a) for a in (30.0, -20.0, 75.0, 0.0, 140.0, -100.0)][:self.n]
+        yaws = list(yaws or [math.radians(a) for a in (30.0, -20.0, 75.0, 0.0, 140.0, -100.0)])
+        yaws = [yaws[k % len(yaws)] for k in range(self.n)]
+        make_fc = fc_factory or (lambda k, start, yaw, rng, drift, fc_start, phase_ms: MeasuredFC(
+            start, yaw, rng, plant=plant, drift=drift, fc_start=fc_start, phase_ms=phase_ms))
         self.drones = []
         for k in range(self.n):
             drift = (self.rng.uniform(-0.02, 0.02), self.rng.uniform(-0.02, 0.02))
-            fc = MeasuredFC(starts[k], yaws[k], random.Random(seed * 100 + k), plant=plant, drift=drift,
-                            fc_start=(3.0 + k, -1.0 - 0.5 * k), phase_ms=self.rng.randrange(20))
+            fc = make_fc(k, starts[k], yaws[k], random.Random(seed * 100 + k), drift, (3.0 + k, -1.0 - 0.5 * k),
+                         self.rng.randrange(20))
             self.drones.append(Drone(libs[k], k, fc, random.Random(seed * 1000 + k)))
         self.loss = loss
         self.poll_loss = poll_loss
+        self.anchors, self.fence, self.ranger, self.cross = anchors, fence, ranger, cross
+        self.groups = groups or [list(range(self.n))]    # 무선 차례와 측정 차례는 묶음 안에서 TAGS 칸을 돈다
         self.now = 1000
         self.silent = {}       # tag -> (t0, t1)
         self.truth = []        # (ms, [(x, y, vx, vy, alt) ...]) 20 ms 마다
         self.delivered = Counter()
+        self.delivered_pair = Counter()   # (받은 기체, 보낸 기체) -> 조각 수
         self.lost = Counter()
         self.gcs_quiet = False
         self.poll_ok = [True] * self.n
@@ -487,8 +497,9 @@ class Swarm:
                 self.poll_ok = [self.rng.random() >= self.poll_loss and not self.no_frames for _ in range(self.n)]
             if ph == 2:
                 turn = frame % TAGS
-                if turn < self.n and self.poll_ok[turn]:
-                    self.drones[turn].measure()
+                for g in self.groups:
+                    if turn < len(g) and self.poll_ok[g[turn]]:
+                        self.drones[g[turn]].measure(anchors=self.anchors, ranger=self.ranger)
             elif ph == 5:
                 self.radio(frame)
             elif ph == 10:
@@ -507,24 +518,30 @@ class Swarm:
 
     def radio(self, frame):
         turn = frame % TAGS
-        senders = [(turn, 0)] + [((turn + 1 + j) % TAGS, j + 1) for j in range(K_EXTRA)]
-        for tag, slot in senders:
-            if tag >= self.n or not self.poll_ok[tag]:
-                continue
-            s = self.silent.get(tag)
-            d = self.drones[tag]
-            frags = d.tx(frame, slot)
-            if s and s[0] <= self.now < s[1]:
-                continue                       # 꼬리표가 꺼졌다: 아무도 못 받는다
-            for k, r in enumerate(self.drones):
-                if k == tag or not self.poll_ok[k]:
+        for g in self.groups:
+            senders = [(turn, 0)] + [((turn + 1 + j) % TAGS, j + 1) for j in range(K_EXTRA)]
+            for pos, slot in senders:
+                if pos >= len(g) or not self.poll_ok[g[pos]]:
                     continue
-                for f in frags:
-                    if self.rng.random() < self.loss:
-                        self.lost[tag] += 1
+                tag = g[pos]
+                s = self.silent.get(tag)
+                d = self.drones[tag]
+                frags = d.tx(frame, slot)
+                if s and s[0] <= self.now < s[1]:
+                    continue                   # 꼬리표가 꺼졌다: 아무도 못 받는다
+                for k in (range(self.n) if self.cross else g):
+                    if k == tag or not self.poll_ok[k]:
                         continue
-                    self.delivered[tag] += 1
-                    r.rx(f)
+                    for f in frags:
+                        if self.rng.random() < self.loss:
+                            self.lost[tag] += 1
+                            continue
+                        self.delivered[tag] += 1
+                        self.delivered_pair[(k, tag)] += 1
+                        self.drones[k].rx(f)
+
+    def delivered_between(self, rx_tag, tx_tag):
+        return self.delivered_pair[(rx_tag, tx_tag)]
 
     def tube_check(self):
         """이웃이 쥔 관 (fcl_tube_get) 과 보낸 기체의 실제 자리: 반지름 밖으로 나간 거리의 가장 큰 값"""
@@ -548,7 +565,7 @@ class Swarm:
         """연결 -> UWB -> 인사 -> 시작 자리 -> 시동 -> 이륙 -> 최고 속도, 구역 -> 시작 (op 2). 모두 받았으면 True"""
         self.run(1500)
         for d in self.drones:
-            d.config_uwb()
+            d.config_uwb(self.anchors)
             d.tg(0)
         self.run(300)
         t = self.now
@@ -564,12 +581,12 @@ class Swarm:
         self.run(1500)
         ok = True
         for d in self.drones:
-            ok &= ack_ok(d.tg(7, SPEED)) and ack_ok(d.tg(8, *FENCE, MARGIN)) and ack_ok(d.tg(2))
+            ok &= ack_ok(d.tg(7, SPEED)) and ack_ok(d.tg(8, *self.fence, MARGIN)) and ack_ok(d.tg(2))
         self.run(500)
         return ok
 
-    def ttd_start(self, goals, need=None, lead_frames=100, obstacles=(), params=None, stagger_ms=0):
-        """op 14 (값), op 11 (장애물, 기체마다), op 13 (c = 지금 프레임 + lead_frames, 모두 같은 c), op 3 (목표). ACK 목록"""
+    def ttd_start(self, goals, need=None, lead_frames=100, obstacles=(), params=None, stagger_ms=0, masks=None):
+        """op 14 (값), op 11 (장애물, 기체마다), op 13 (c = 지금 프레임 + lead_frames, 모두 같은 c, d = 마스크), op 3 (목표). ACK 목록"""
         need = self.n - 1 if need is None else need
         c = self.frame() + lead_frames if lead_frames else 0
         acks = []
@@ -578,7 +595,7 @@ class Swarm:
                 acks.append(("op14", k, idx, ack_why(d.tg(14, idx, val))))
             for (x, y, r) in obstacles:
                 acks.append(("op11", k, ack_why(d.tg(11, x, y, r))))
-            acks.append(("op13", k, ack_why(d.tg(13, 1, need, c))))
+            acks.append(("op13", k, ack_why(d.tg(13, 1, need, c, masks[k] if masks else 0))))
             acks.append(("op3", k, ack_why(d.tg(3, *goals[k]))))
             if stagger_ms:
                 self.run(stagger_ms)
@@ -595,7 +612,7 @@ class Swarm:
                 continue
             for i in range(n):
                 x, y, vx, vy, _ = row[i]
-                fmin = min(fmin, x - FENCE[0], FENCE[1] - x, y - FENCE[2], FENCE[3] - y)
+                fmin = min(fmin, x - self.fence[0], self.fence[1] - x, y - self.fence[2], self.fence[3] - y)
                 vmax = max(vmax, math.hypot(vx, vy))
                 for j, (ox, oy, ro) in enumerate(obstacles):
                     obs_clr[j] = min(obs_clr[j], math.dist((x, y), (ox, oy)) - ro)

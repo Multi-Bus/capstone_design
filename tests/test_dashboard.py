@@ -3,11 +3,14 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gcs.dashboard.server import app  # noqa: E402
 from gcs.dashboard.server import formations  # noqa: E402
 from gcs.dashboard.server import sim  # noqa: E402
+from gcs.sim12.engine import Sim12  # noqa: E402
+from gcs.sim12.world import World  # noqa: E402
 
 
 def test_slots_shapes():
@@ -377,3 +380,24 @@ def test_random_scenarios_arrive_safely():
                 for o in s.obstacles:
                     assert (np.linalg.norm(s.p - (o["x"], o["y"]), axis=1) - o["r"]).min() >= 0.3, seed
                 assert np.abs(s.p).max() <= sim.ROOM / 2, seed
+
+
+@pytest.fixture(scope="module")
+def ttd_dir(tmp_path_factory):
+    return tmp_path_factory.mktemp("ttd_dashboard")
+
+
+def test_ttd_state_before_start(ttd_dir):
+    st = Sim12(World(), out_dir=ttd_dir).state()
+    assert st["mode"] == "ttd" and len(st["drones"]) == 6
+    assert all(d["phase"] == "ground" for d in st["drones"])
+
+
+def test_ttd_backend_commands(ttd_dir):
+    sim12 = Sim12(World(), out_dir=ttd_dir, start_centers=[(0.0, 0.0)])
+    assert app.handle_command(sim12, '{"cmd":"start"}') is None
+    assert app.handle_command(sim12, '{"cmd":"goal","formation":0,"x":2,"y":3}') is None
+    assert app.handle_command(sim12, '{"cmd":"obstacle","x":0,"y":0}')  # 기체 위: 이유 문자열
+    assert app.handle_command(sim12, '{"cmd":"cross","on":false}') == "편대가 하나입니다"
+    assert isinstance(app.handle_command(sim12, '{"cmd":"formation","name":"line"}'), str)
+    assert isinstance(app.handle_command(sim12, '{"cmd":"home"}'), str)
