@@ -1,0 +1,67 @@
+{
+  "name": "cross_loss",
+  "description": "cross 와 같은 장면 + 드론 태그 3 (4번 기체) 이 t_s 20 부터 5 s 방송을 멈춘다 (교차 한가운데)",
+  "s": 4.0,
+  "inset": 1.0,
+  "obstacles": [
+    {
+      "x": -3.2,
+      "y": 4.35,
+      "r": 0.4
+    },
+    {
+      "x": 6.0,
+      "y": 4.35,
+      "r": 0.4
+    }
+  ],
+  "formations": [
+    {
+      "start_center": [
+        1.2,
+        -0.475
+      ],
+      "goal": [
+        1.2,
+        9.175
+      ]
+    },
+    {
+      "start_center": [
+        1.2,
+        9.175
+      ],
+      "goal": [
+        1.2,
+        -0.475
+      ]
+    }
+  ],
+  "script": [
+    {
+      "t_s": 2.0,
+      "formation": 0,
+      "goal": [
+        1.2,
+        9.175
+      ]
+    },
+    {
+      "t_s": 2.0,
+      "formation": 1,
+      "goal": [
+        1.2,
+        -0.475
+      ]
+    }
+  ],
+  "loss": 0.005,
+  "uwb_profile": "flight_20261201",
+  "cross": true,
+  "T_s": 150,
+  "silence": {
+    "tag": 3,
+    "t_s": 20,
+    "dur_s": 5
+  }
+}

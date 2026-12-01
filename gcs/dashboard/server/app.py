@@ -142,6 +142,17 @@ def create_app(sim=None, sim_hz=50, send_hz=20):
     return app
 
 
+def build_ttd_sim(scenario):
+    """ttd 장면 JSON 으로 Sim12 를 만든다. 편대 수는 장면의 formations 개수 (1 또는 2)."""
+    from gcs.sim12.engine import Sim12
+    from gcs.sim12.world import World, load_scenario
+
+    sc = load_scenario(scenario)
+    world = World(s=sc["s"], inset=sc["inset"], obstacles=sc["obstacles"])
+    return Sim12(world, n_formations=len(sc["formations"]), loss=sc["loss"], uwb_profile=sc["uwb_profile"],
+                 cross=sc["cross"], start_centers=[f["start_center"] for f in sc["formations"]], keep_s=KEEP_S)
+
+
 def main(argv=None):
     import argparse
     import uvicorn
@@ -153,14 +164,7 @@ def main(argv=None):
     p.add_argument("--port", type=int, default=8000)
     args = p.parse_args(argv)
     if args.engine == "ttd":
-        from gcs.sim12.engine import Sim12
-        from gcs.sim12.world import World, load_scenario
-
-        sc = load_scenario(args.scenario)
-        world = World(s=sc["s"], inset=sc["inset"], obstacles=sc["obstacles"])
-        sim = Sim12(world, n_formations=len(sc["formations"]), loss=sc["loss"], uwb_profile=sc["uwb_profile"],
-                    cross=sc["cross"], start_centers=[f["start_center"] for f in sc["formations"]], keep_s=KEEP_S)
-        uvicorn.run(create_app(sim), host="127.0.0.1", port=args.port)
+        uvicorn.run(create_app(build_ttd_sim(args.scenario)), host="127.0.0.1", port=args.port)
     else:
         uvicorn.run(create_app(), host="127.0.0.1", port=args.port)
 

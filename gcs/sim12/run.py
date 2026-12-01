@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from . import metrics
-from .engine import Sim12
+from .engine import PER_FORMATION, Sim12
 from .world import World, load_scenario
 
 REACH_M = 0.3   # 구간 끝에 모든 드론이 이 안이면 "근접" (노트북 reach 와 같다)
@@ -45,15 +45,15 @@ def _apply(sim, item):
     return sim.goto(f, x, y)
 
 
-def _near(sim, goals):
-    """모든 드론의 참 위치가 목표에서 REACH_M 안인가 (펌웨어 도착 플래그와 별개)."""
-    truth = sim.truth_user()
+def _near(sim, f, goals):
+    """편대 f 드론 모두의 참 위치가 목표에서 REACH_M 안인가 (펌웨어 도착 플래그와 별개)."""
+    truth = sim.truth_user()[f * PER_FORMATION:(f + 1) * PER_FORMATION]
     return all(math.dist((t[0], t[1]), g) < REACH_M for t, g in zip(truth, goals))
 
 
 def _close(sim, leg, stop):
     leg["stop"] = stop
-    leg["near"] = bool(leg["ok"]) and _near(sim, leg["goals"])
+    leg["near"] = bool(leg["ok"]) and _near(sim, leg["f"], leg["goals"])
 
 
 def run_one(sc, seed, cross, loss, out_dir):
@@ -65,6 +65,9 @@ def run_one(sc, seed, cross, loss, out_dir):
     if not sim.prepare():
         raise RuntimeError(f"시동 실패 (seed {seed}, cross {cross}, loss {loss})")
     t0 = sim.sw.now
+    if sc.get("silence"):      # 드론 한 대가 방송을 멈춘다 (시각은 시동 완료 시점 기준)
+        z = sc["silence"]
+        sim.sw.silence(z["tag"], t0 + z["t_s"] * 1000, t0 + (z["t_s"] + z["dur_s"]) * 1000)
     pending = _script(sc)
     legs = []                 # 항목 하나 = 구간 하나: start/stop (ms), ok (받아들여짐), goals, near
     refused = 0
@@ -75,9 +78,11 @@ def run_one(sc, seed, cross, loss, out_dir):
             refused += why is not None
             if legs and legs[-1]["stop"] is None:
                 _close(sim, legs[-1], sim.sw.now)
-            goals = [tuple(q) for q in item["goals"]] if "goals" in item else (sim.goals_user if why is None else None)
+            f = item.get("formation", 0)
+            goals = [tuple(q) for q in item["goals"]] if "goals" in item else (
+                sim.laptops[f].finals_user if why is None else None)
             legs.append({"start": sim.sw.now, "ok": why is None, "goals": goals, "stop": None, "near": False,
-                         "f": item.get("formation", 0)})
+                         "f": f})
         sim.step()
     if legs and legs[-1]["stop"] is None:
         _close(sim, legs[-1], sim.sw.now)
