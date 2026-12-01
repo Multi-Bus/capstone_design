@@ -1,5 +1,7 @@
 """sim12 Task 5: 노트북 계층 (laptop.py, engine.py 연결). 실행: python -m pytest -q tests/test_sim12_laptop.py"""
+import math
 import os
+import random
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 from gcs.sim12 import metrics  # noqa: E402
 from gcs.sim12.engine import Sim12  # noqa: E402
 from gcs.sim12.run import run_one  # noqa: E402
-from gcs.sim12.laptop import MARGIN, goal_area, is_inside  # noqa: E402
+from gcs.sim12.laptop import MARGIN, FormationLaptop, goal_area, is_inside  # noqa: E402
 from gcs.sim12.world import World, load_scenario, map_to_user  # noqa: E402
 
 SCENARIO = ROOT / "gcs" / "sim12" / "scenarios" / "single_obstacles.json"
@@ -169,3 +171,61 @@ def test_final_goal_sent_once(dll_dir):
     for _ in range(int(2.0 / sim.dt)):                   # 2 s 동안 op 3 을 더 보내면 안 된다
         sim.step()
     assert sends == []
+
+
+class FakeDrone:
+    """TGOTO 를 직접 넣는 가짜 드론: op 3 목표를 sent 에 모은다."""
+    def __init__(self):
+        self.ble, self.now, self.sent = [], 0, []
+
+    def tg(self, op, a=0.0, b=0.0, *rest, **kw):
+        if op == 3:
+            self.sent.append((self.now, (b, a)))               # 지도 (x, y) -> 사용자 (y, x)
+        return SimpleNamespace(result=0, result_param2=0)
+
+    def say(self, p_user, v_user=(0.0, 0.0)):
+        m = SimpleNamespace(get_type=lambda: "DEBUG_FLOAT_ARRAY", name="TGOTO",
+                            data=[p_user[1], p_user[0], v_user[1], v_user[0]])
+        self.ble.append((self.now, m))
+
+
+def test_deadlock_escape_rotates_right_then_returns():
+    world = World()
+    drones = [FakeDrone(), FakeDrone()]
+    slots = [(0.0, 0.0), (1.0, 0.0)]
+    start = [(0.0, 0.0), (1.0, 0.0)]
+    lp = FormationLaptop(drones, slots, world, random.Random(1), start, ble_loss=0.0)
+    goals = [(0.0, 3.0), (1.0, 3.0)]                        # 둘 다 +y 로 3 m, 제자리에 멈춰 있다
+    assert lp.goto_each(goals) is None
+    log = []
+    for k in range(1, 201):                                 # 5 Hz
+        ms = k * 200
+        for d in drones:
+            d.now = ms
+            d.say(start[drones.index(d)])
+        lp.tick(ms)
+        log.append((ms, drones[0].sent[-1][1]))
+        if ms >= 7000:
+            break
+    esc = [e for e in lp.escapes if e[1] == 0]
+    assert len(esc) == 1 and 3000 <= esc[0][0] <= 3600       # 3 s 멈춘 뒤 한 번
+    t0 = esc[0][0]
+    g = dict(log)[t0]
+    ang = math.degrees(math.atan2(g[1] - 0.0, g[0] - 0.0))
+    assert ang == pytest.approx(30.0, abs=1.0)              # +y (90 도) 에서 오른쪽 60 도 = 30 도 (+x 쪽)
+    assert math.hypot(*g) == pytest.approx(0.5, abs=0.02)    # vmax * t_look
+    assert dict(log)[t0 + 2400] == pytest.approx(goals[0])   # 2 s 지나면 원래 목표
+    n_sends = len(drones[0].sent)
+    assert n_sends < 25                                      # 멈춘 3 s 와 풀린 뒤에는 매 틱 보내지 않는다
+
+
+def test_deadlock_off_never_escapes():
+    drones = [FakeDrone()]
+    lp = FormationLaptop(drones, [(0.0, 0.0)], World(), random.Random(1), [(0.0, 0.0)], ble_loss=0.0, deadlock=False)
+    assert lp.goto_each([(0.0, 3.0)]) is None
+    for k in range(1, 100):
+        drones[0].now = k * 200
+        drones[0].say((0.0, 0.0))
+        lp.tick(k * 200)
+    assert lp.escapes == []
+    assert all(g == (0.0, 3.0) for _, g in drones[0].sent)

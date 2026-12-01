@@ -29,11 +29,13 @@ class Sim12:
     mode = "ttd"
 
     def __init__(self, world, n_formations=1, seed=1, loss=0.005, uwb_profile="flight_20261201",
-                 plant="params/plant_20261201.json", cross=True, out_dir=None, start_centers=None, keep_s=None):
+                 plant="params/plant_20261201.json", cross=True, out_dir=None, start_centers=None, keep_s=None,
+                 deadlock=True):
         self.world = world
         self.nf = n_formations
         self.n = PER_FORMATION * n_formations
         self.seed, self.loss, self.cross = seed, loss, cross
+        self.deadlock = deadlock   # 시뮬레이션 노트북의 교착 풀기 (실기 노트북엔 없다)
         self.keep_s = keep_s       # None = 모두 보관 (배치). 숫자면 웹이 안 쓰는 옛 기록을 이만큼 (s) 만 남긴다
         self.uwb_profile = uwb_profile
         self.plant_params = load_plant(Path(plant) if Path(plant).is_absolute() else HERE / plant)
@@ -112,7 +114,8 @@ class Sim12:
                            ranger=make_ranger(UwbModel(self.uwb_profile, random.Random(self.seed + 7))))
         self.laptops = [FormationLaptop(self.sw.drones[PER_FORMATION * f:PER_FORMATION * (f + 1)],
                                         self._slots(f), self.world, random.Random(self.seed + 100 + f),
-                                        starts_user=starts_user[PER_FORMATION * f:PER_FORMATION * (f + 1)])
+                                        starts_user=starts_user[PER_FORMATION * f:PER_FORMATION * (f + 1)],
+                                        deadlock=self.deadlock)
                         for f in range(self.nf)]
         ok = self.sw.prepare(alt=1.0)
         obs_map = [user_to_map((x, y)) + (r,) for x, y, r in self.world.obstacles]

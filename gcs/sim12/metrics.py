@@ -127,6 +127,7 @@ def compute(sim, goals_user=None, since_ms=0):
         "formation_err_max": max(ferr) if ferr else None,
         "recovery_s": max((recovery_s(v) for v in ferr_series.values()), default=0.0),
         "final_err_max": final_err,
+        "escapes": sum(len(lp.escapes) for lp in sim.laptops),
         "avoid_pct": round(100 * avoid_n / total_n, 1) if total_n else 0.0,
         "tube_exc": sw.tube_exc,
         "obstacle_clear_min": min(obs_clear) if obs_clear else None,

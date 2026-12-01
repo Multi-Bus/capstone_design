@@ -8,6 +8,7 @@ import math
 
 import numpy as np
 
+from swarm.collision_avoidance import Deadlock
 from swarm.formation_control import PathFollower, formation_vel
 from swarm.path_planning import inflate, plan
 from ._tag import tm
@@ -79,7 +80,7 @@ def _grid(world, res, inflate_m, band=MARGIN):
 
 class FormationLaptop:
     def __init__(self, drones, slots_user, world, rng, starts_user, ble_loss=0.46, k_f=0.5, k_g=0.6,
-                 reach=0.3, t_look=1.0, rate_hz=5.0, vmax=0.5, res=RES):
+                 reach=0.3, t_look=1.0, rate_hz=5.0, vmax=0.5, res=RES, deadlock=True):
         self.drones = drones
         self.slots = [tuple(s) for s in slots_user]
         self.world, self.rng = world, rng
@@ -100,6 +101,12 @@ class FormationLaptop:
         self.c_ref_user = None
         self.rejects = []                                 # (ms, 드론 번호, 거절 이유)
         self.goal_log = []                                # (ms, [목표 ...], 고정 목표 여부)
+        # 교착 풀기: 시뮬레이션 노트북 규칙 (실기 노트북은 3 s 뒤 경고만 한다, n6_goto.py TTD_STUCK_S).
+        # hold 3 s = TTD_STUCK_S = 펌웨어 ttd_frozen. 나머지는 swarm/collision_avoidance.py Deadlock 기본 계열 값 (far 는 reach 와 같다)
+        self.deadlock = deadlock
+        self.dl = [Deadlock(hold=3.0, escape=2.0, angle_deg=60.0, v_min=0.05, far=reach) for _ in drones]
+        self.v = [None] * len(drones)                     # TGOTO 의 속도 (사용자 좌표). 아직 못 받았으면 None
+        self.escapes = []                                 # (ms, 드론 번호)
 
     def center(self):
         n = len(self.p)
@@ -192,6 +199,7 @@ class FormationLaptop:
                 if m.get_type() == "DEBUG_FLOAT_ARRAY" and m.name.rstrip("\x00") == "TGOTO":
                     if self.rng.random() >= self.ble_loss:
                         self.p[i] = map_to_user((m.data[0], m.data[1]))
+                        self.v[i] = map_to_user((m.data[2], m.data[3]))
             self._seen[i] = len(d.ble)
 
     def _safe_goal(self, i, raw):
@@ -209,6 +217,21 @@ class FormationLaptop:
             if not is_inside(self.world, g, MARGIN):
                 g = project_inside(self.world, g, MARGIN)
         return g
+
+    def _escape(self, i, g, target, now_ms):
+        """target = 드론의 지금 목표 (고정·최종 목표, 또는 consensus 목표). 교착이면 (먼데 속도가 거의 0 인 채 3 s) 2 s 동안 목표 쪽 방향을 오른쪽으로 60 도 돌린 목표를 돌려준다. 아니면 g 그대로."""
+        dl, p = self.dl[i], self.p[i]
+        err = np.array([target[0] - p[0], target[1] - p[1]])
+        dist = float(np.hypot(*err))
+        v_des = err / dist * self.vmax if dist > 1e-9 else np.zeros(2)
+        t, n0 = now_ms / 1000.0, dl.count
+        v = dl.adjust(v_des, np.array(self.v[i]), dist, t, self.period_ms / 1000.0)
+        if dl.count > n0:
+            self.escapes.append((now_ms, i))
+        if t >= dl.until:
+            return g
+        self.prev[i] = None                               # 한계는 지난 목표가 아니라 지금 자리 기준 (vmax·t_look 이면 이미 안쪽)
+        return self._safe_goal(i, (p[0] + v[0] * self.t_look, p[1] + v[1] * self.t_look))
 
     def tick(self, now_ms):
         if self.goal_user is None and self.fixed is None:
@@ -237,6 +260,9 @@ class FormationLaptop:
                 nbrs = [(p[j], self.slots[j]) for j in range(n) if j != i]
                 u = formation_vel(p[i], self.slots[i], nbrs, c_ref, self.k_f, self.k_g, self.vmax)
                 g = self._safe_goal(i, (p[i][0] + u[0] * self.t_look, p[i][1] + u[1] * self.t_look))
+            if self.deadlock and self.v[i] is not None:
+                tgt = g if fixed is not None or final else (c_ref[0] + self.slots[i][0], c_ref[1] + self.slots[i][1])
+                g = self._escape(i, g, tgt, now_ms)
             self.prev[i] = g
             goals.append(g)
             acc = self.accepted[i]

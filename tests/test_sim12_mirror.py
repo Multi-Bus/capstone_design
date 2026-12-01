@@ -1,6 +1,7 @@
 """sim12 Task 11: 미러링 편대 B, 기본 중심 안쪽, 비행 중 교차 전환 거부, 교차 켬/끔, 앱이 편대 둘을 만든다.
 실행: python -m pytest -q tests/test_sim12_mirror.py
 """
+import os
 import sys
 from pathlib import Path
 
@@ -70,3 +71,14 @@ def test_app_builds_two_formations():
     assert isinstance(sim, Sim12)
     assert sim.nf == 2
     assert sim.cross is True
+
+
+@pytest.mark.skipif(os.environ.get("SIM12_SLOW") != "1", reason="느린 시험: SIM12_SLOW=1 로 켠다")
+def test_cross_freeze_seeds_with_deadlock_escape(build_dir):
+    sc = load_scenario(CROSS)
+    for seed in (2, 5, 9):
+        r = run_one(sc, seed, True, 0.005, build_dir)
+        assert r["contacts"] == 0, f"seed {seed}: 접촉 {r['contacts']}"
+        # 시드 5 는 두 대가 0.49 m 로 마주 서서 delta <= 0 이 풀리지 않는다 (회전 풀기로 안 풀림, 결과 README). 도착은 2, 9 만 요구한다
+        if seed != 5:
+            assert r["arrived"], f"seed {seed}: 도착 {r['legs_done']}/{r['legs']} 풀기 {r['escapes']}"

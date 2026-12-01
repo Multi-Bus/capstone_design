@@ -58,12 +58,13 @@ def _close(sim, leg, stop):
     leg["near"] = bool(leg["ok"]) and _near(sim, leg["f"], leg["goals"])
 
 
-def run_one(sc, seed, cross, loss, work_dir):
+def run_one(sc, seed, cross, loss, work_dir, deadlock=None):
     """장면 dict 하나를 돌려 결과 dict 를 돌려준다 (벽시계 시간은 쓰지 않는다)."""
     world = World(s=sc["s"], inset=sc.get("inset", 1.0), obstacles=sc["obstacles"], fence_user=sc.get("fence_user"))
     centers = _centers(sc)
     sim = Sim12(world, n_formations=len(centers), seed=seed, loss=loss, uwb_profile=sc["uwb_profile"],
-                cross=cross, out_dir=work_dir, start_centers=centers)
+                cross=cross, out_dir=work_dir, start_centers=centers,
+                deadlock=sc.get("deadlock", True) if deadlock is None else deadlock)
     if not sim.prepare():
         raise RuntimeError(f"시동 실패 (seed {seed}, cross {cross}, loss {loss})")
     t0 = sim.sw.now
@@ -184,6 +185,7 @@ def main(argv=None):
     ap.add_argument("--cross", choices=["on", "off", "both"], help="기본은 장면 값")
     ap.add_argument("--loss", help="쉼표로 나열, 예: 0,0.005,0.05,0.2. 기본은 장면 값")
     ap.add_argument("--work-dir", help="DLL 빌드와 실행별 복사본 폴더 (기본: 임시 폴더). 한 번 실행하는 동안 DLL 은 한 번만 빌드한다")
+    ap.add_argument("--deadlock", choices=["on", "off"], help="시뮬레이션 노트북의 교착 풀기. 기본은 장면 값 (없으면 on)")
     ap.add_argument("--T-s", type=float, dest="T_s", help="시험 시간 덮어쓰기 (초)")
     a = ap.parse_args(argv)
 
@@ -200,7 +202,7 @@ def main(argv=None):
     for cross in crosses:
         for loss in losses:
             for seed in parse_seeds(a.seeds):
-                rows.append(run_one(sc, seed, cross, loss, work))
+                rows.append(run_one(sc, seed, cross, loss, work, None if not a.deadlock else a.deadlock == "on"))
                 print(f"seed {seed} cross {cross} loss {loss}: legs {rows[-1]['legs_done']}/{rows[-1]['legs']}", flush=True)
     write_csv(rows, out / "runs.csv")
     write_summary(rows, out / "summary.md", sc)
